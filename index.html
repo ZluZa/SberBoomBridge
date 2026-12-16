@@ -18,9 +18,17 @@
 <section id="rooms" class="page">
 <div class="row split"><h2>Мои колонки</h2><span id="count"></span></div>
 <div id="list"></div>
+<details id="findBox" hidden><summary>Найти колонку по адресу</summary>
+<form id="findForm"><label>Локальный IPv4 из настроек роутера<input id="findIp" required maxlength="15" autocomplete="off"></label>
+<button>Проверить адрес</button></form>
+<small>Колонка появится после ответа StarOS. Звук не включится.</small></details>
 <div class="hint"><i data-icon="wifi"></i><span>Видимость в локальной сети и подключения через Bridge. Звук телевизора здесь не отображается.</span></div>
 </section>
 <section id="sources" class="page">
+<div id="boxNote" hidden><h2>Звук на SberBox</h2>
+<p>Для управления выберите «Пульт». Озвучка текста доступна после входа в Сбер ID.</p>
+<small>Приём музыки выключен. Android ограничивает синхронизацию AirPlay 2, а системная служба занимает порт SberCast.</small></div>
+<div id="musicSources">
 <div class="row split"><h2>Источники звука</h2><i data-icon="shield" title="Используйте только в доверенной сети"></i></div>
 <div id="autoNote" class="hint" hidden></div>
 <div class="inputRow"><button class="service" data-act="air2"><i data-icon="cast"></i><span>AirPlay 2<small id="airInfo">Без кода подключения</small></span></button>
@@ -35,7 +43,7 @@
 <details><summary>Другие режимы</summary><div class="row"><button data-act="air1">AirPlay 1</button><button data-act="test">Тихий сигнал · 0,3 с</button></div>
 <div id="hybrid" hidden><p>Экспериментальный режим с микшером ТВ. При неизвестном статусе ТВ передача приостанавливается.</p>
 <div class="row"><button data-act="tvprobe">Статус ТВ</button><button data-act="tvtest">Две ноты через ТВ</button><button data-act="hybrid2">Авто · AirPlay 2</button><button data-act="hybrid1">Авто · AirPlay 1</button></div></div></details>
-</section>
+</div></section>
 <section class="page" hidden id="remote">
 <div class="row split"><h2 id="lanTitle">Пульт колонки</h2><span id="lanBadge"></span></div>
 <label class="autoSwitch" hidden>Подключать пульт автоматически<input type="checkbox" role="switch" id="autoRemote"></label>
@@ -73,7 +81,7 @@
 <button id="lanDisconnect" hidden>Отключить пульт</button>
 </div>
 <details id="lanKeys"><summary>Ключ сопряжения</summary>
-<p>Для автоматического подключения после перезапуска нужен ключ в Связке ключей macOS. Если пульт уже был сохранён, выберите «Из Связки ключей».</p>
+<p id="keyNote">Для автоматического подключения после перезапуска нужен ключ в Связке ключей macOS. Если пульт уже был сохранён, выберите «Из Связки ключей».</p>
 <button id="lanForget" class="stop">Забыть колонку на Mac</button></details>
 </section>
 <section id="sound" class="page" hidden>
@@ -94,7 +102,7 @@
 <small id="latencyNote" role="status"></small>
 </div>
 <div class="row split"><h2>Эквалайзер</h2><button id="reset">Сбросить</button></div>
-<p>Для AirPlay, Spotify и файлов с этого Mac. Чтобы оставить запас для усиленных частот, Bridge немного снижает общий уровень.</p>
+<p id="eqNote">Для AirPlay, Spotify и файлов с этого Mac. Чтобы оставить запас для усиленных частот, Bridge немного снижает общий уровень.</p>
 <div id="presets" class="row"></div><div id="eq"></div>
 <div class="row split"><small>Низкие</small><small>Средние</small><small>Высокие</small></div>
 </section>
@@ -158,14 +166,14 @@
 <div id="auth" hidden>
 <div id="restoreOptions" hidden><p>Можно повторить вход из Связки ключей. Для смены аккаунта удалите сохранённый вход на этом Mac.</p>
 <div class="row"><button id="retryLogin" class="primary">Повторить вход</button><button id="removeLogin" class="stop">Удалить сохранённый вход</button></div></div>
-<div id="loginOptions"><p>Войдите под аккаунтом колонки. Установка сертификата не потребуется.</p>
+<div id="loginOptions"><p id="loginNote">Войдите под аккаунтом колонки. Установка сертификата не потребуется.</p>
 <div id="rememberOptions" hidden>
 <label class="check"><input id="rememberLogin" type="checkbox" autocomplete="off">Запомнить вход на этом Mac</label>
 <small>Bridge сохранит ключ обновления в Связке ключей macOS и восстановит вход при запуске. Пароль Сбер ID не сохраняется.</small>
 </div>
 <button data-act="native" class="primary">Войти через Сбер ID</button>
 <details id="fallback"><summary>Другой способ входа через браузер</summary>
-<p>Используйте только в браузере, который доверяет сертификату Сбера. Если появилось предупреждение безопасности, закройте вкладку и выберите вход на Mac.</p>
+<p>Используйте только в браузере, который доверяет сертификату Сбера. Если появилось предупреждение безопасности, закройте вкладку.</p>
 <button id="begin">Открыть Сбер ID в браузере ↗</button>
 <div id="return" hidden><p id="returnStatus"></p><p>После входа скопируйте адрес, начинающийся с <code>companionapp://host?</code>, и вставьте сюда. Если браузер не смог открыть приложение, это ожидаемо. Ссылку никому не отправляйте.</p>
 <div class="row"><input type="password" id="link" autocomplete="off" placeholder="companionapp://host?…" aria-label="Ссылка возврата">
@@ -178,10 +186,10 @@
 <button id="forgetLogin">Отключить автовход</button></div>
 <p>При выходе сохранённый вход удалится. Передача звука, MQTT и пульты отключатся. Несохранённые ключи пультов удалятся из памяти.</p><button class="stop" data-act="logout">Выйти из Сбер ID</button></div>
 <div id="restartConfirm" hidden>
-<p id="restartInfo" role="status">Перезапустится только Bridge на Mac. Колонки продолжат работать. Пульты и MQTT отключатся, несохранённые ключи пультов удалятся.</p>
+<p id="restartInfo" role="status">Перезапустится только Bridge. Колонки продолжат работать. Пульты и MQTT отключатся, несохранённые ключи пультов удалятся.</p>
 <div class="row" id="restartActions"><button id="restartYes" class="primary">Перезапустить</button><button id="restartCancel">Отмена</button></div>
 </div>
-<form id="rename" hidden><label>Название комнаты на этом Mac<input maxlength="48" id="label" placeholder="Как на колонке" autocomplete="off"></label><button class="primary">Сохранить</button></form>
+<form id="rename" hidden><label>Название комнаты в Bridge<input maxlength="48" id="label" placeholder="Как на колонке" autocomplete="off"></label><button class="primary">Сохранить</button></form>
 <form id="manualAddress" hidden><label>IPv4 колонки в домашней сети<input id="address" placeholder="192.168.…" required></label><p>Bridge проверит сертификат устройства из Сбер ID без звука. Адрес сохранится до выхода.</p><button class="primary">Проверить и подключить</button></form>
 <div id="lanConfirm" hidden><p id="lanWarning"></p><div class="row"><button id="lanYes" class="primary">Продолжить</button><button id="lanCancel">Отмена</button></div></div>
 <div id="confirm" hidden><p id="route"></p><p id="warning">Звук ТВ может пропасть до перезапуска колонки. Сначала убавьте громкость.</p><div class="row"><button id="start" class="primary">Запустить</button><button id="cancel">Отмена</button></div></div>

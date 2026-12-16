@@ -120,9 +120,11 @@ class Bridge:
                 current[key] = speaker
         self.speakers = current
 
-    async def scan(self):
+    async def scan(self, extra_ip=None):
         async with self.scan_lock:
             hints = [s.ip for s in self.account.values() if s.ip]
+            if extra_ip:
+                hints.append(extra_ip)
             fresh, cached = await with_cache(hints=hints)
             available = await asyncio.gather(*(responds(s) for s in cached))
             self.reachable = {self.key(s) for s, ok in zip(cached, available) if ok}
@@ -466,7 +468,7 @@ class Bridge:
                     mqtt=self.ha.status, mqttEnabled=bool(self.ha.task), control=self.ha.control)
 
 
-def application(bridge, restart_event=None):
+def application(bridge, restart_event=None, *, sberbox=False, host=HOST):
     instance = uuid.uuid4().hex
 
     def restarting():
@@ -481,8 +483,8 @@ def application(bridge, restart_event=None):
 
     @web.middleware
     async def local(request, handler):
-        if request.host != HOST or (request.method == 'POST' and
-            (request.headers.get('Origin') != URL or request.headers.get('X-Bridge') != 'local')):
+        if request.host != host or (request.method == 'POST' and
+            (request.headers.get('Origin') != 'http://' + host or request.headers.get('X-Bridge') != 'local')):
             raise web.HTTPForbidden()
         if request.method == 'POST' and restarting():
             raise web.HTTPConflict()
@@ -500,7 +502,10 @@ def application(bridge, restart_event=None):
                             charset='utf-8')
 
     def snapshot():
-        return dict(bridge.state(), instance=instance, canRestart=can_restart())
+        result = dict(bridge.state(), instance=instance, canRestart=can_restart(), sberbox=sberbox)
+        if sberbox:
+            result.update(tvConfigured=False, airVolumeSupported=False, spotify=False)
+        return result
 
     async def state(request):
         return web.json_response(snapshot())
@@ -550,6 +555,10 @@ def application(bridge, restart_event=None):
             speaker = bridge.speakers.get(key)
             if speaker is None:
                 raise web.HTTPBadRequest(text='Комната больше не доступна.')
+            if sberbox:
+                if data.get('action') in ('save', 'restore', 'airCommand'):
+                    raise web.HTTPBadRequest(text='На SberBox ключи хранятся до остановки Bridge.')
+                data['remember'] = False
             if data.get('action')=='airCommand':
                 sender=bridge.senders.get(key)
                 if (not sender or not bridge.devices()[key]['airSender']
@@ -560,7 +569,8 @@ def application(bridge, restart_event=None):
                 result = await bridge.remotes.handle(
                     key, speaker, data,
                     busy=bool(bridge.task and not bridge.task.done() and bridge.active == key),
-                    fresh=key in bridge.found and speaker not in bridge.cached)
+                    fresh=key in bridge.found and speaker not in bridge.cached,
+                    memory_only=sberbox)
                 if data.get('action') in ('disconnect','forget') and bridge.inputs.enabled(key,'remote'):
                     bridge.inputs.configure(key,'remote',False)
                 elif (bridge.inputs.path and data.get('action') in ('pair','restore','connect','save')
@@ -641,6 +651,14 @@ def application(bridge, restart_event=None):
                     bridge.checked[key] = (ip, int(time.time()))
                     bridge.merge()
                     bridge.status = 'Адрес проверен и сохранён до выхода из Сбер ID.'
+                elif sberbox and which == 'discover':
+                    try:
+                        ip = private_address((await payload(request)).get('ip'))
+                    except ValueError:
+                        raise web.HTTPBadRequest(text='Нужен локальный IPv4-адрес колонки.')
+                    await bridge.scan(ip)
+                    if not any(s.ip == ip and s not in bridge.cached for s in bridge.found.values()):
+                        raise web.HTTPBadRequest(text='Свежего ответа SberBoom нет. Проверьте адрес и повторите.')
                 elif which == 'scan':
                     await bridge.scan()
                 elif which == 'native' and not bridge.backend:

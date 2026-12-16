@@ -290,7 +290,7 @@ class Remotes:
         self.items.clear()
         self.account_pins.clear()
 
-    async def handle(self, key, speaker, data, busy, fresh):
+    async def handle(self, key, speaker, data, busy, fresh, *, memory_only=False):
         action = data.get('action')
         if not isinstance(action, str):
             raise RemoteError('Выберите действие.')
@@ -308,7 +308,8 @@ class Remotes:
                 await remote.disconnect()
             elif action == 'forget':
                 await remote.disconnect(forget=True)
-                await keychain('delete', key)
+                if not memory_only:
+                    await keychain('delete', key)
             elif action == 'save':
                 if not remote.ready or not remote.auth:
                     raise RemoteError('Сначала подключите пульт.')

@@ -61,7 +61,7 @@ function modal(id,title){
 const close = ()=>el('modal').close();
 el('cancel').onclick=el('close').onclick=close;
 el('modal').onclose=()=>{el('link').value='';show('return',false);el('fallback').open=false;queued=null;};
-el('account').onclick=()=>state?.signed?modal('signout','Сбер ID на этом Mac'):modal('auth','Вход в Сбер ID');
+el('account').onclick=()=>state?.signed?modal('signout','Сбер ID в Bridge'):modal('auth','Вход в Сбер ID');
 el('edit').onclick=()=>{el('label').value=state.devices[selected].label;modal('rename','Название комнаты');el('label').focus();};
 el('rename').onsubmit=e=>{e.preventDefault();const label=el('label').value.trim();close();run('mix',{label},dialogKey);};
 el('setAddress').onclick=()=>modal('manualAddress','Адрес колонки');
@@ -90,12 +90,12 @@ const latencyNotes={
 for(const button of latencyModes)button.onclick=async()=>{
   const key=selected, airLatency=button.dataset.latency;
   if(!state?.devices[key]?.airLatency||airLatency===state.devices[key].airLatency)return;
-  if(await run('mix',{airLatency},key))put('saved','Режим задержки сохранён на Mac');
+  if(await run('mix',{airLatency},key))put('saved','Режим задержки сохранён');
 };
 for(const button of rates)button.onclick=async()=>{
   const key=selected, airBitrate=+button.dataset.rate;
   if(!state?.devices[key]?.airBitrate||airBitrate===state.devices[key].airBitrate)return;
-  if(await run('mix',{airBitrate},key))put('saved','Битрейт AirPlay сохранён на Mac');
+  if(await run('mix',{airBitrate},key))put('saved','Битрейт AirPlay сохранён');
 };
 function renderQuality(d){
   show('outputQuality',!!d);
@@ -303,12 +303,30 @@ async function saveMix(){
   while(edited && key===selected){
     edited=false;
     const ok=await run('mix',{volume:+el('volume').value,bands:bands().map(s=>+s.value)},key);
-    put('saved',ok?'Настройки сохранены на Mac':'Не удалось сохранить настройки');
+    put('saved',ok?'Настройки сохранены':'Не удалось сохранить настройки');
   }
   saving=false;
   render(state);
 }
+el('findForm').onsubmit=async e=>{
+  e.preventDefault();
+  if(await run('discover',{ip:el('findIp').value.trim()}))el('findIp').value='';
+};
+function prepareBox(){
+  document.title='SberBoom Bridge · SberBox';
+  show('musicSources',false);show('boxNote',true);show('findBox',true);
+  document.querySelector('[data-act="native"]').hidden=true;
+  el('fallback').open=true;
+  el('fallback').querySelector('summary').textContent='Вход через браузер';
+  put('loginNote','Сеанс Сбер ID действует до выхода или перезапуска Bridge.');
+  put('keyNote','Ключ пульта хранится в памяти приставки до выхода или перезапуска Bridge.');
+  put('lanForget','Забыть сопряжение');
+  put('eqNote','Настройки сохраняются для комнаты. Пока передача музыки выключена, они не влияют на звук колонки.');
+  el('provider').querySelector('[value="ollama"]').hidden=true;
+  descriptions.forget[1]='Очистить ключ в памяти приставки? Для повторного сопряжения понадобится нажать «+».';
+}
 function render(s){
+  if(s.sberbox&&!state?.sberbox)prepareBox();
   state=s;online=true;
   const entries=Object.entries(s.devices);
   if(!s.devices[selected]){
@@ -319,7 +337,7 @@ function render(s){
   el('session').classList.toggle('busy',s.busy);
   rooms(entries);buildEQ(s.bands);renderRemote(d);
   put('updated',s.scanning?'Поиск…':'Обновлено в '+time(s.scanned));
-  put('server','Bridge на этом Mac');el('server').classList.add('on');
+  put('server',s.sberbox?'Bridge · SberBox · Debian':'Bridge на этом Mac');el('server').classList.add('on');
   el('restart').disabled=!s.canRestart;
   el('restart').title=s.canRestart?'':'Дождитесь завершения операции Bridge';
   el('restartYes').disabled=!s.canRestart;
@@ -336,7 +354,7 @@ function render(s){
   put('counter',s.active&&s.frames?(s.frames*frameMs/1000).toFixed(1)+' с · '+
     (rate?rate+' кбит/с · ':'')+s.frames+' пакетов':d?.verified?'Связь проверена в '+time(d.verified):'');
   show('hybrid',s.tvConfigured);
-  const support=typeof s.loginSaved==='boolean', saved=s.loginSaved&&!s.loginWarning;
+  const support=!s.sberbox&&typeof s.loginSaved==='boolean', saved=s.loginSaved&&!s.loginWarning;
   put('accountText',s.signed?(saved?'Сбер ID · Вход сохранён':'Сбер ID · Аккаунт'):'Войти в Сбер ID');
   show('loginWarning',!!s.loginWarning);put('loginWarning',s.loginWarning||'');
   show('rememberOptions',support);show('savedOptions',support);
@@ -348,7 +366,7 @@ function render(s){
   put('mqttState',s.mqtt);
   show('mqttForm',!s.mqttEnabled);
   el('apiKey').placeholder=s.openai?'Используется ключ сервера':'Только для этого запроса';
-  const inputs=d?.inputs;
+  const inputs=s.sberbox?null:d?.inputs;
   const automatic=kind=>!!inputs?.enabled.includes(kind);
   show('autoNote',!!inputs);
   put('autoNote',inputs?'«Авто» сохраняет выбор для '+nameOf(d)+'. AirPlay без кода доступен всем в сети. Музыка может прервать звук ТВ.':'');
@@ -383,6 +401,7 @@ function render(s){
       (a==='scan'&&s.scanning)||(a==='spotify'&&!s.spotify));
   }
   el('pick').disabled=s.busy||!d;
+  if(s.sberbox){el('volume').disabled=true;show('outputQuality',false);}
   el('account').disabled=s.busy&&!s.signed;
 }
 async function request(path,data,key=selected,direct=false,signal){
@@ -505,7 +524,7 @@ el('restartYes').onclick=async()=>{
   el('close').disabled=true;
   show('restartActions',false);
   put('modalTitle','Перезапуск Bridge');
-  put('restartInfo','Ждём запуск сервера на Mac. Панель обновится автоматически…');
+  put('restartInfo','Ждём запуск сервера. Панель обновится автоматически…');
   try{
     await request('/restart',{instance:restartInstance,confirmed:true},'',false,AbortSignal.timeout(6000));
     const until=Date.now()+30000;
@@ -520,7 +539,7 @@ el('restartYes').onclick=async()=>{
         }
       }catch{ /* The local listener is down while Bridge starts. */ }
     }
-    throw Error('Bridge не ответил за 30 секунд. Если панель не подключится, запустите SberBoom Bridge.command на Mac.');
+    throw Error('Bridge не ответил за 30 секунд. Если панель не подключится, проверьте сервер Bridge.');
   }catch(e){
     pending=false;
     el('close').disabled=false;
@@ -544,7 +563,7 @@ async function update(){
       resetSliders();
       show('lanControls',false);put('lanBadge','Нет связи');
       put('server','Сервер недоступен');el('server').classList.remove('on');
-      put('status','Запустите SberBoom Bridge.command на Mac.');
+      put('status','Проверьте подключение к серверу Bridge.');
       put('deckStatus','Нет связи с Bridge');
       put('updated','Нет обновлений');
       put('count','Нет данных');
@@ -587,11 +606,11 @@ function renderRemote(d){
   show('lanDisconnect',(ready||waiting)&&state.active!==selected);
   el('lanForget').disabled=state.active===selected;
   put('lanDisconnect',waiting?'Отменить':'Отключить пульт');
-  show('lanSave',ready&&!r.saved);
+  show('lanSave',!state.sberbox&&ready&&!r.saved);
   show('lanSession',ready||waiting);
   show('lanConnect',!!r?.paired);
   show('lanPair',!r?.paired);
-  show('lanRestore',!r?.paired);
+  show('lanRestore',!state.sberbox&&!r?.paired);
   el('lanPair').disabled=el('lanRestore').disabled=el('lanConnect').disabled=!d?.address||state.active===selected;
   if(!d)return put('lanNote','Выберите колонку в разделе «Комнаты».');
   if(!r)return put('lanNote','Пульт станет доступен после следующего запуска Bridge. Текущий сеанс продолжает работать.');
@@ -633,12 +652,12 @@ function renderRemote(d){
   el('lanVolume').disabled=r.volume==null;
   el('lanSeek').disabled=!!d.source||!(r.duration>1);
   put('lanTime',[r.updated?'Опрос в '+time(r.updated):'',
-    r.saved?'Ключ сохранён на Mac':'Ключ в памяти'].filter(Boolean).join(' · '));
+    r.saved?'Ключ сохранён':'Ключ в памяти'].filter(Boolean).join(' · '));
 }
 async function sendRemote(action,extra={},key=selected){
   if(pending||!online||!key||!state?.devices[key]||(key!==selected&&document.body.dataset.view!=='rooms'))return error('Проверьте выбранную комнату и подключение Bridge.');
   pending=true;revision++;
-  if(['save','restore','forget'].includes(action))put('lanNote','Ожидаю Связку ключей macOS…');
+  if(!state.sberbox&&['save','restore','forget'].includes(action))put('lanNote','Ожидаю Связку ключей macOS…');
   try{
     const physical=['previous','next','play','pause','mute','unmute','volume','seek'].includes(action);
     // A running pre-update server cannot be replaced during AirPlay. Use its
@@ -648,7 +667,7 @@ async function sendRemote(action,extra={},key=selected){
       if(!permit.grant)throw Error('Обновите панель после перезапуска Bridge.');
       extra.grant=permit.grant;
     }
-    const result=await request('/remote',{action,remember:true,...extra},key);
+    const result=await request('/remote',{action,remember:!state.sberbox,...extra},key);
     if(action==='disconnect'||action==='forget')resetSliders();
     render(result.state);
   }catch(e){resetSliders();render(state);error(e.message);}
@@ -659,7 +678,7 @@ for(const action of ['pair','save','forget']){
     if(!state?.devices[selected]?.remote||pending)return;
     const [title,warning,yes]=descriptions[action];
     challenge=action;
-    put('lanWarning',warning+(action==='pair'&&state.continuousRemote?' Ключ сохранится в Связке ключей Mac, пульт будет подключаться автоматически.':''));
+    put('lanWarning',warning+(action==='pair'&&state.continuousRemote&&!state.sberbox?' Ключ сохранится в Связке ключей Mac, пульт будет подключаться автоматически.':''));
     put('lanYes',yes);
     modal('lanConfirm',title+' · '+nameOf(state.devices[selected]));
   };
