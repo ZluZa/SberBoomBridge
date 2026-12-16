@@ -53,14 +53,17 @@ function error(msg){
 }
 function modal(id,title){
   dialogKey=selected;
-  if(id==='auth')el('rememberLogin').checked=!!state?.boxStorage;
+  if(id==='auth'){
+    el('rememberLogin').checked=!!state?.boxStorage;
+    if(state?.sberbox)el('fallback').open=true;
+  }
   for (const key of ['auth','signout','rename','confirm','manualAddress','lanConfirm','restartConfirm']) show(key,key===id);
   put('modalTitle',title);
   el('modal').showModal();
 }
 const close = ()=>el('modal').close();
 el('cancel').onclick=el('close').onclick=close;
-el('modal').onclose=()=>{el('link').value='';show('return',false);el('fallback').open=false;queued=null;};
+el('modal').onclose=()=>{el('link').value='';show('return',false);el('fallback').open=!!state?.sberbox;queued=null;};
 el('account').onclick=()=>state?.signed?modal('signout','Сбер ID в Bridge'):modal('auth','Вход в Сбер ID');
 el('edit').onclick=()=>{el('label').value=state.devices[selected].label;modal('rename','Название комнаты');el('label').focus();};
 el('rename').onsubmit=e=>{e.preventDefault();const label=el('label').value.trim();close();run('mix',{label},dialogKey);};
