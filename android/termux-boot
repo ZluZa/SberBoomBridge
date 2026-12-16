@@ -1,0 +1,27 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Termux:Boot runs this in the Termux app, outside Debian.
+set -eu
+umask 077
+cd "$HOME"
+mkdir -p .bridge
+exec 9>.bridge/boot.lock
+flock -n 9 || exit 0
+test -f .bridge/disabled && exit 0
+termux-wake-lock || echo "Wake lock unavailable" >&2
+trap 'termux-wake-unlock || true' EXIT
+delay=5
+while [[ ! -f .bridge/disabled ]]; do
+    if [[ -f .bridge/current.log ]]; then
+        mv -f .bridge/current.log .bridge/previous.log
+    fi
+    start=$SECONDS
+    {
+        date -u
+        bash "$HOME/start-bridge" </dev/null || echo "Bridge exited with status $?"
+    } >.bridge/current.log 2>&1
+    [[ -f .bridge/disabled ]] && break
+    if (( SECONDS - start > 120 )); then delay=5; fi
+    sleep "$delay"
+    if (( delay < 60 )); then delay=$((delay * 2)); fi
+    if (( delay > 60 )); then delay=60; fi
+done

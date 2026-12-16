@@ -70,3 +70,53 @@ class SberBoxTests(unittest.IsolatedAsyncioTestCase):
             query.assert_awaited_once_with(ROOMS[1].ip, 2)
             self.assertEqual(fresh,ROOMS)
             self.assertEqual(cached,[])
+
+    def test_home_scope(self):
+        from android.lan import allowed, home_interface
+        for bad in ('0.0.0.0/0', '127.0.0.1/24', '8.8.8.8/24', '172.32.0.1/24',
+                    '10.0.0.1/8', '10.0.0.0/24', '10.0.0.255/24', '::1/128'):
+            with self.assertRaises(ValueError):
+                home_interface(bad)
+        iface = home_interface('10.0.0.10/24')
+        self.assertTrue(allowed(iface, '10.0.0.20'))
+        for remote in (None, '10.0.1.20', '127.0.0.1', '10.0.0.255', '::1'):
+            self.assertFalse(allowed(iface, remote))
+
+    async def test_home_tls(self):
+        from android.lan import home_interface, configure, tls_context
+        import ssl
+        import tempfile
+        from pathlib import Path
+        iface = home_interface('10.0.0.10/24')
+        host = f'{iface.ip}:15183'
+        headers = dict(self.headers, Host=host, Origin='https://' + host)
+        app = make_app(hashlib.sha256(base64.b64decode(
+            headers['Authorization'].split()[1])[7:]).hexdigest(), lan=iface)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            configure(str(iface), root)
+            path = root / ('tls-' + str(iface.ip))
+            cert = (path/'cert.pem').read_bytes()
+            configure(str(iface), root)
+            self.assertEqual((path/'cert.pem').read_bytes(), cert)
+            client_ctx = ssl.create_default_context(cafile=str(path/'cert.pem'))
+            client_ctx.check_hostname = False  # The test binds loopback, not the home IP.
+            server = TestServer(app)
+            async with TestClient(server) as client:
+                self.assertEqual((await client.get('/',headers=headers)).status,403)
+                from aiohttp import web
+                site = web.TCPSite(server.runner, '127.0.0.1', 0, ssl_context=tls_context(path))
+                await site.start()
+                port = site._server.sockets[0].getsockname()[1]
+                url = f'https://127.0.0.1:{port}'
+                async def request(h):
+                    async with client.session.post(url+'/do/scan', headers=h, ssl=client_ctx) as r:
+                        return r.status
+                self.assertEqual(await request(headers),403)
+                with patch('sberbox.allowed',return_value=True):
+                    self.assertEqual(await request({'Host':host}),401)
+                    self.assertEqual(await request(dict(headers,Host=HOST)),403)
+                    self.assertEqual(await request(dict(headers,Origin='http://' + host)),403)
+                    self.assertEqual(await request(headers),200)
+            configure('off',root)
+            self.assertFalse((root/'lan.conf').exists())

@@ -1,13 +1,16 @@
-"""Loopback-only Debian/Termux entry point. No privileged Android operations."""
+"""Loopback and optional home HTTPS Debian/Termux entry point. No privileged Android operations."""
 import asyncio
 import base64
 import binascii
+import errno
 import hashlib
 import hmac
 import logging
 import os
 import re
 import sys
+
+from android.lan import allowed, home_interface, tls_context
 
 from aiohttp import web
 from bridge import Bridge, LOCAL, application
@@ -32,13 +35,17 @@ def authorize(header, digest):
             and hmac.compare_digest(hashlib.sha256(password).hexdigest(), digest))
 
 
-def make_app(digest, restart_event=None):
+def make_app(digest, restart_event=None, *, lan=None):
+    https_host = f"{lan.ip}:{PORT}" if lan else None
     if not re.fullmatch('[a-f0-9]{64}', digest):
         raise ValueError('Missing panel password digest')
 
     @web.middleware
     async def guard(request, handler):
-        if request.host != HOST:
+        if request.secure:
+            if not lan or request.host != https_host or not allowed(lan, request.remote):
+                raise web.HTTPForbidden()
+        elif request.host != HOST:
             raise web.HTTPForbidden()
         if not authorize(request.headers.get('Authorization', ''), digest):
             raise web.HTTPUnauthorized(headers={
@@ -52,19 +59,38 @@ def make_app(digest, restart_event=None):
         return await handler(request)
 
     # No settings path means no automatic receivers or persisted remote keys.
-    app = application(Bridge(retry_missing=True), restart_event, sberbox=True, host=HOST)
+    app = application(Bridge(retry_missing=True), restart_event, sberbox=True, host=HOST, https_host=https_host)
     app.middlewares.insert(0, guard)
     return app
 
 
 async def serve():
     restart = asyncio.Event()
-    app = make_app(PASSWORD_HASH.read_text().strip(), restart)
+    config = LOCAL / 'lan.conf'
+    lan = home_interface(config.read_text().strip()) if config.exists() else None
+    app = make_app(PASSWORD_HASH.read_text().strip(), restart, lan=lan)
     runner = web.AppRunner(app, handle_signals=True, access_log=None, shutdown_timeout=4)
     await runner.setup()
     try:
         await web.TCPSite(runner, '127.0.0.1', PORT).start()
         print(f'SberBox Bridge ready on http://{HOST}/', flush=True)
+        if lan:
+            ctx = tls_context(LOCAL / ('tls-' + str(lan.ip)))
+            # The boot broadcast can precede Wi-Fi. Never fall back to a wildcard bind.
+            while not restart.is_set():
+                site = web.TCPSite(runner, str(lan.ip), PORT, ssl_context=ctx)
+                try:
+                    await site.start()
+                    print(f'Home panel ready on https://{lan.ip}:{PORT}/', flush=True)
+                    break
+                except OSError as exc:
+                    await site.stop()
+                    if exc.errno != errno.EADDRNOTAVAIL:
+                        raise
+                    try:
+                        await asyncio.wait_for(restart.wait(), 10)
+                    except asyncio.TimeoutError:
+                        pass
         await restart.wait()
     finally:
         await runner.cleanup()

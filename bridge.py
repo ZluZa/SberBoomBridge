@@ -469,7 +469,7 @@ class Bridge:
                     mqtt=self.ha.status, mqttEnabled=bool(self.ha.task), control=self.ha.control)
 
 
-def application(bridge, restart_event=None, *, sberbox=False, host=HOST):
+def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_host=None):
     instance = uuid.uuid4().hex
 
     def restarting():
@@ -484,8 +484,9 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST):
 
     @web.middleware
     async def local(request, handler):
-        if request.host != host or (request.method == 'POST' and
-            (request.headers.get('Origin') != 'http://' + host or request.headers.get('X-Bridge') != 'local')):
+        expected = https_host if request.secure else host
+        if not expected or request.host != expected or (request.method == 'POST' and
+            (request.headers.get('Origin') != request.scheme + '://' + expected or request.headers.get('X-Bridge') != 'local')):
             raise web.HTTPForbidden()
         if request.method == 'POST' and restarting():
             raise web.HTTPConflict()
