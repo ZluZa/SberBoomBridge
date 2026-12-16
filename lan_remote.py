@@ -83,7 +83,8 @@ def seconds(value):
 
 
 class Remote:
-    def __init__(self, key):
+    def __init__(self, key, vault=None):
+        self.store = vault.pairing if vault else keychain
         self.key = key
         self.auth = self.client = self.task = None
         self.phase = 'off'
@@ -161,7 +162,7 @@ class Remote:
         client = None
         try:
             if mode == 'restore':
-                self.auth = await keychain('load', self.key)
+                self.auth = await self.store('load', self.key)
                 self.saved = True
             auth = self.auth
             if auth and account_pin and not hmac.compare_digest(account_pin, auth.pin):
@@ -191,7 +192,7 @@ class Remote:
                 if mode == 'pair' and remember:
                     remember = False
                     try:
-                        await keychain('save', self.key, self.auth)
+                        await self.store('save', self.key, self.auth)
                         self.saved = True
                     except RemoteError as error:
                         self.note = str(error)
@@ -270,18 +271,23 @@ class Remote:
 
 class Remotes:
     """Automatic reconnection only uses existing keys, never physical pairing."""
-    def __init__(self):
+    def __init__(self, vault=None):
+        self.vault = vault
+        self.paused = set()
         self.items = {}
         self.account_pins = {}
 
     def snapshot(self, key):
-        return self.items[key].snapshot() if key in self.items else {'phase': 'off'}
+        info = self.items[key].snapshot() if key in self.items else {'phase': 'off'}
+        if self.vault and not info.get('paired'):
+            info['saved'] = self.vault.has(key)
+        return info
 
     def running(self, key):
         return key in self.items and self.items[key].running
 
     def resume(self, key, speaker):
-        remote = self.items.setdefault(key, Remote(key))
+        remote = self.items.setdefault(key, Remote(key, self.vault))
         if not remote.running and not remote.lock.locked() and speaker.ip:
             remote.start(speaker,'connect' if remote.auth else 'restore',self.account_pins.get(key))
 
@@ -294,7 +300,7 @@ class Remotes:
         action = data.get('action')
         if not isinstance(action, str):
             raise RemoteError('Выберите действие.')
-        remote = self.items.setdefault(key, Remote(key))
+        remote = self.items.setdefault(key, Remote(key, self.vault))
         if remote.lock.locked():
             raise RemoteError('Дождитесь ответа на предыдущую команду.')
         if action in ('pair','save','forget') and data.get('confirmed') is not True:
@@ -306,14 +312,16 @@ class Remotes:
                 raise RemoteError('Управляйте треками в источнике звука.')
             if action == 'disconnect':
                 await remote.disconnect()
+                self.paused.add(key)
             elif action == 'forget':
+                self.paused.add(key)
                 await remote.disconnect(forget=True)
                 if not memory_only:
-                    await keychain('delete', key)
+                    await remote.store('delete', key)
             elif action == 'save':
                 if not remote.ready or not remote.auth:
                     raise RemoteError('Сначала подключите пульт.')
-                await keychain('save', key, remote.auth)
+                await remote.store('save', key, remote.auth)
                 remote.saved = True
                 remote.note = ''
             elif action in ('pair','connect','restore'):
@@ -325,5 +333,6 @@ class Remotes:
                     if not fresh and key not in self.account_pins:
                         raise RemoteError('Обновите список колонок или подтвердите устройство через Сбер ID.')
                 remote.start(speaker, action, self.account_pins.get(key), data.get('remember') is True)
+                self.paused.discard(key)
             else:
                 return await remote.control(action, data)

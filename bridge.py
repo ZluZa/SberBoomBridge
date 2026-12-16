@@ -67,13 +67,16 @@ def explain(error):
 
 
 class Bridge:
-    def __init__(self, inputs_path=None, *, retry_missing=False):
+    def __init__(self, inputs_path=None, *, retry_missing=False, vault=None):
+        self.vault = vault
+        self.restore_enabled = False
+        self.login_retry = 0
         self.retry_missing = retry_missing
         self.speakers = {}
         self.cached = set()
         self.source = 'sberhome-audio_' + str(uuid.uuid4())
         self.backend = self.http = self.task = self.pkce = None
-        self.login_store = SavedLogin()
+        self.login_store = SavedLogin(vault)
         self.lock = asyncio.Lock()
         self.status = 'Поиск колонок в локальной сети…'
         self.frames = 0
@@ -92,7 +95,7 @@ class Bridge:
         self.monitor = None
         self.active = self.action = ''
         self.ha = Automation()
-        self.remotes = Remotes()
+        self.remotes = Remotes(vault)
         self.inputs = AutoInputs(self, inputs_path)
         self.air_volume = AirPlayVolume(inputs_path.with_name('volume-restore.json') if inputs_path else None)
         self.senders = {}
@@ -141,6 +144,22 @@ class Bridge:
                 self.seen[self.key(item)] = self.scanned
             if self.status in ('Готов к работе.', 'Колонки пока не найдены.') or self.status.startswith('Поиск колонок'):
                 self.status = 'Готов к работе.' if self.speakers else 'Колонки пока не найдены.'
+
+            if self.restore_enabled:
+                self.resume_saved()
+
+    def resume_saved(self):
+        """Only the process holding the Bridge socket may rotate keys or reconnect."""
+        if not self.vault or self.lock.locked():
+            return
+        if (not self.backend and not self.pkce and (not self.task or self.task.done())
+                and time.monotonic() >= self.login_retry and self.vault.has('sber-id')):
+            self.login_retry = time.monotonic() + 120
+            self.task = asyncio.create_task(self.restore_login())
+        for key, speaker in self.found.items():
+            if (speaker not in self.cached and key not in self.remotes.paused
+                    and self.vault.has(key) and not self.remotes.running(key)):
+                self.remotes.resume(key, speaker)
 
     async def watch(self):
         while True:
@@ -506,7 +525,7 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
     def snapshot():
         result = dict(bridge.state(), instance=instance, canRestart=can_restart(), sberbox=sberbox)
         if sberbox:
-            result.update(tvConfigured=False, airVolumeSupported=False, spotify=False)
+            result.update(boxStorage=bool(bridge.vault), tvConfigured=False, airVolumeSupported=False, spotify=False)
         return result
 
     async def state(request):
@@ -558,9 +577,14 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
             if speaker is None:
                 raise web.HTTPBadRequest(text='Комната больше не доступна.')
             if sberbox:
-                if data.get('action') in ('save', 'restore', 'airCommand'):
-                    raise web.HTTPBadRequest(text='На SberBox ключи хранятся до остановки Bridge.')
-                data['remember'] = False
+                if data.get('action') == 'airCommand':
+                    raise web.HTTPBadRequest(text='AirPlay недоступен на SberBox.')
+                if not bridge.vault:
+                    if data.get('action') in ('save', 'restore'):
+                        raise web.HTTPBadRequest(text='Сохранение отключено.')
+                    data['remember'] = False
+                elif data.get('action') == 'pair':
+                    data['remember'] = True
             if data.get('action')=='airCommand':
                 sender=bridge.senders.get(key)
                 if (not sender or not bridge.devices()[key]['airSender']
@@ -572,7 +596,7 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                     key, speaker, data,
                     busy=bool(bridge.task and not bridge.task.done() and bridge.active == key),
                     fresh=key in bridge.found and speaker not in bridge.cached,
-                    memory_only=sberbox)
+                    memory_only=sberbox and not bridge.vault)
                 if data.get('action') in ('disconnect','forget') and bridge.inputs.enabled(key,'remote'):
                     bridge.inputs.configure(key,'remote',False)
                 elif (bridge.inputs.path and data.get('action') in ('pair','restore','connect','save')
@@ -591,8 +615,10 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                 if which == 'stop':
                     await bridge.stop()
                 elif which == 'logout':
+                    if bridge.vault:
+                        bridge.remotes.paused.update(bridge.remotes.items)
                     await bridge.close()
-                    if bridge.login_store.saved or bridge.login_store.warning:
+                    if bridge.vault or bridge.login_store.saved or bridge.login_store.warning:
                         await bridge.login_store.forget()
                     if bridge.inputs.path:
                         bridge.inputs.monitor = asyncio.create_task(bridge.inputs.watch())

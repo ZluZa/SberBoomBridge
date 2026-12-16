@@ -4,7 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 mkdir -p .local
-if [[ ! -x .venv/bin/python ]]; then python3 -m venv .venv; fi
+# CFFI wheels are not consistently available for armhf. Use Debian's matching
+# cryptography and CFFI builds. Preserve dependencies in an existing venv.
+if ! python3 -c 'from cryptography.hazmat.primitives.ciphers.aead import AESGCM' 2>/dev/null; then
+    apt-get update
+    apt-get install -y --no-install-recommends python3-cryptography
+fi
+if [[ ! -x .venv/bin/python ]]; then
+    python3 -m venv --system-site-packages .venv
+elif ! .venv/bin/python -c 'from cryptography.hazmat.primitives.ciphers.aead import AESGCM' 2>/dev/null; then
+    python3 -m venv --without-pip --system-site-packages .venv
+fi
 .venv/bin/python -m pip install --only-binary=:all: --no-cache-dir -r android/requirements.txt
 .venv/bin/python -m pip check
 fetch_module() {
@@ -21,4 +31,4 @@ fetch_module ha-sberhome dzerik/ha-sberhome 0839ccef4eabb9e8f42b6944a5d05644ad13
 fetch_module sboom_ha TohaRG2/sboom_ha 06d9d733c5e054e28b6055b1268d75fc431e5fa3
 ln -sfn ha-sberhome/custom_components/sberhome/aiosber .local/aiosber
 bash prepare-lan.sh
-.venv/bin/python -c 'import bridge, av, sys; print("Bridge imports OK", sys.version.split()[0], "PyAV", av.__version__)'
+.venv/bin/python -c 'import bridge, sberbox, av, sys; print("Bridge imports OK", sys.version.split()[0], "PyAV", av.__version__)'

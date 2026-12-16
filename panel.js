@@ -53,7 +53,7 @@ function error(msg){
 }
 function modal(id,title){
   dialogKey=selected;
-  if(id==='auth')el('rememberLogin').checked=false;
+  if(id==='auth')el('rememberLogin').checked=!!state?.boxStorage;
   for (const key of ['auth','signout','rename','confirm','manualAddress','lanConfirm','restartConfirm']) show(key,key===id);
   put('modalTitle',title);
   el('modal').showModal();
@@ -312,7 +312,7 @@ el('findForm').onsubmit=async e=>{
   e.preventDefault();
   if(await run('discover',{ip:el('findIp').value.trim()}))el('findIp').value='';
 };
-function prepareBox(){
+function prepareBox(s){
   document.title='SberBoom Bridge · SberBox';
   show('musicSources',false);show('boxNote',true);show('findBox',true);
   document.querySelector('[data-act="native"]').hidden=true;
@@ -320,15 +320,28 @@ function prepareBox(){
   el('bridgeLevels').querySelector('.level').hidden=true;
   show('volume',false);
   el('fallback').querySelector('summary').textContent='Вход через браузер';
-  put('loginNote','Сеанс Сбер ID действует до выхода или перезапуска Bridge.');
-  put('keyNote','Ключ пульта хранится в памяти приставки до выхода или перезапуска Bridge.');
+  if(s.boxStorage){
+    put('loginNote','Войдите под аккаунтом колонки.');
+    el('rememberLogin').nextSibling.textContent='Запомнить вход на SberBox';
+    el('rememberOptions').querySelector('small').textContent='Приставка сохранит зашифрованный ключ обновления. Пароль Сбер ID не сохраняется.';
+    el('restoreOptions').querySelector('p').textContent='Можно повторить вход с приставки. Для смены аккаунта удалите сохранённый вход.';
+    put('saveLogin','Запомнить вход на SberBox');
+    put('keyNote','После перезапуска приставка подключит пульт автоматически. «Отключить» действует до перезапуска, «Забыть» удаляет ключ.');
+    put('lanSave','Сохранить на SberBox');
+    put('lanRestore','Загрузить с SberBox');
+    descriptions.pair[1]+=' После проверки связи приставка сохранит ключ пульта для следующих запусков.';
+    descriptions.save[1]='Сохранить ключ на SberBox для автоматического подключения?';
+  }else{
+    put('loginNote','Сеанс Сбер ID действует до выхода или перезапуска Bridge.');
+    put('keyNote','Ключ пульта хранится в памяти приставки до выхода или перезапуска Bridge.');
+  }
   put('lanForget','Забыть сопряжение');
   put('eqNote','Настройки сохраняются для комнаты. Пока передача музыки выключена, они не влияют на звук колонки.');
   el('provider').querySelector('[value="ollama"]').hidden=true;
-  descriptions.forget[1]='Очистить ключ в памяти приставки? Для повторного сопряжения понадобится нажать «+».';
+  descriptions.forget[1]='Удалить ключ пульта с приставки? Для повторного сопряжения понадобится нажать «+».';
 }
 function render(s){
-  if(s.sberbox&&!state?.sberbox)prepareBox();
+  if(s.sberbox&&!state?.sberbox)prepareBox(s);
   state=s;online=true;
   const entries=Object.entries(s.devices);
   if(!s.devices[selected]){
@@ -356,14 +369,15 @@ function render(s){
   put('counter',s.active&&s.frames?(s.frames*frameMs/1000).toFixed(1)+' с · '+
     (rate?rate+' кбит/с · ':'')+s.frames+' пакетов':d?.verified?'Связь проверена в '+time(d.verified):'');
   show('hybrid',s.tvConfigured);
-  const support=!s.sberbox&&typeof s.loginSaved==='boolean', saved=s.loginSaved&&!s.loginWarning;
+  const support=(!s.sberbox||s.boxStorage)&&typeof s.loginSaved==='boolean', saved=s.loginSaved&&!s.loginWarning;
   put('accountText',s.signed?(saved?'Сбер ID · Вход сохранён':'Сбер ID · Аккаунт'):'Войти в Сбер ID');
   show('loginWarning',!!s.loginWarning);put('loginWarning',s.loginWarning||'');
   show('rememberOptions',support);show('savedOptions',support);
   show('restoreOptions',!!s.loginSaved||!!s.loginWarning);
   show('loginOptions',!s.loginSaved);
   show('saveLogin',!saved);show('forgetLogin',!!s.loginSaved||!!s.loginWarning);
-  put('loginInfo',s.loginWarning||(saved?'Вход сохранён в Связке ключей. Bridge восстановит его автоматически при запуске.':'Сейчас вход действует до остановки Bridge. Можно сохранить ключ обновления в Связке ключей macOS.'));
+  if(s.boxStorage)put('loginInfo',s.loginWarning||(saved?'Вход сохранён на SberBox. Bridge восстановит его автоматически.':'Вход действует до остановки Bridge.'));
+  else put('loginInfo',s.loginWarning||(saved?'Вход сохранён в Связке ключей. Bridge восстановит его автоматически при запуске.':'Сейчас вход действует до остановки Bridge. Можно сохранить ключ обновления в Связке ключей macOS.'));
   for(const id of ['saveLogin','forgetLogin','retryLogin','removeLogin'])el(id).disabled=s.busy;
   put('mqttState',s.mqtt);
   show('mqttForm',!s.mqttEnabled);
@@ -608,17 +622,18 @@ function renderRemote(d){
   show('lanDisconnect',(ready||waiting)&&state.active!==selected);
   el('lanForget').disabled=state.active===selected;
   put('lanDisconnect',waiting?'Отменить':'Отключить пульт');
-  show('lanSave',!state.sberbox&&ready&&!r.saved);
+  show('lanSave',(!state.sberbox||state.boxStorage)&&ready&&!r.saved);
   show('lanSession',ready||waiting);
   show('lanConnect',!!r?.paired);
-  show('lanPair',!r?.paired);
-  show('lanRestore',!state.sberbox&&!r?.paired);
+  show('lanPair',!r?.paired&&!(state.boxStorage&&r?.saved));
+  show('lanRestore',(!state.sberbox||(state.boxStorage&&r?.saved))&&!r?.paired);
   el('lanPair').disabled=el('lanRestore').disabled=el('lanConnect').disabled=!d?.address||state.active===selected;
   if(!d)return put('lanNote','Выберите колонку в разделе «Комнаты».');
   if(!r)return put('lanNote','Пульт станет доступен после следующего запуска Bridge. Текущий сеанс продолжает работать.');
   if(r.phase==='off'){
     put('lanNote',r.note||(!d.address?'Укажите адрес колонки в разделе «Комнаты».':
       state.active===selected?'Дождитесь завершения передачи Bridge в этой комнате.':
+      state.boxStorage&&r.saved?'Ключ сохранён на SberBox. Можно подключиться без повторного сопряжения.':
       r.paired?'Ключ в памяти. Можно подключиться без повторного сопряжения.':'Подключите пульт к этой колонке по домашней сети.'));
     return;
   }
@@ -669,7 +684,7 @@ async function sendRemote(action,extra={},key=selected){
       if(!permit.grant)throw Error('Обновите панель после перезапуска Bridge.');
       extra.grant=permit.grant;
     }
-    const result=await request('/remote',{action,remember:!state.sberbox,...extra},key);
+    const result=await request('/remote',{action,remember:!state.sberbox||!!state.boxStorage,...extra},key);
     if(action==='disconnect'||action==='forget')resetSliders();
     render(result.state);
   }catch(e){resetSliders();render(state);error(e.message);}

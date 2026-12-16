@@ -10,6 +10,7 @@ import os
 import re
 import sys
 
+from android.vault import Vault
 from android.lan import allowed, home_interface, tls_context
 
 from aiohttp import web
@@ -35,7 +36,12 @@ def authorize(header, digest):
             and hmac.compare_digest(hashlib.sha256(password).hexdigest(), digest))
 
 
-def make_app(digest, restart_event=None, *, lan=None):
+LOGIN_ACTIONS = frozenset({'remember','forgetLogin','restoreLogin'})
+
+
+def make_app(digest, restart_event=None, *, lan=None, bridge=None):
+    bridge = bridge or Bridge(retry_missing=True)
+    permitted = ACTIONS | LOGIN_ACTIONS if bridge.vault else ACTIONS
     https_host = f"{lan.ip}:{PORT}" if lan else None
     if not re.fullmatch('[a-f0-9]{64}', digest):
         raise ValueError('Missing panel password digest')
@@ -52,14 +58,14 @@ def make_app(digest, restart_event=None, *, lan=None):
                 'WWW-Authenticate': 'Basic realm="SberBox Bridge"', 'Cache-Control': 'no-store'})
         if request.method == 'POST':
             action = request.match_info.get('name')
-            if action is not None and action not in ACTIONS:
+            if action is not None and action not in permitted:
                 raise web.HTTPBadRequest(text='Эта функция недоступна на SberBox.')
-            if request.headers.get('X-Remember') == 'yes':
+            if not bridge.vault and request.headers.get('X-Remember') == 'yes':
                 raise web.HTTPBadRequest(text='Сеанс хранится только в памяти.')
         return await handler(request)
 
-    # No settings path means no automatic receivers or persisted remote keys.
-    app = application(Bridge(retry_missing=True), restart_event, sberbox=True, host=HOST, https_host=https_host)
+    # Account and remote storage is independent of desktop media receivers.
+    app = application(bridge, restart_event, sberbox=True, host=HOST, https_host=https_host)
     app.middlewares.insert(0, guard)
     return app
 
@@ -68,11 +74,14 @@ async def serve():
     restart = asyncio.Event()
     config = LOCAL / 'lan.conf'
     lan = home_interface(config.read_text().strip()) if config.exists() else None
-    app = make_app(PASSWORD_HASH.read_text().strip(), restart, lan=lan)
+    bridge = Bridge(retry_missing=True, vault=Vault(LOCAL / 'vault'))
+    app = make_app(PASSWORD_HASH.read_text().strip(), restart, lan=lan, bridge=bridge)
     runner = web.AppRunner(app, handle_signals=True, access_log=None, shutdown_timeout=4)
     await runner.setup()
     try:
         await web.TCPSite(runner, '127.0.0.1', PORT).start()
+        bridge.restore_enabled = True
+        bridge.resume_saved()
         print(f'SberBox Bridge ready on http://{HOST}/', flush=True)
         if lan:
             ctx = tls_context(LOCAL / ('tls-' + str(lan.ip)))
