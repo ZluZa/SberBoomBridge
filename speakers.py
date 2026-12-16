@@ -236,12 +236,25 @@ def recent(cache):
     return known
 
 
-async def with_cache(*, hints=(), cache=CACHE):
+async def with_cache(*, hints=(), cache=CACHE, retry_missing=False):
     """Refresh only on a DNS-SD match. A bare TCP connection never renews an entry."""
     known = recent(cache)
     addresses = {s['speaker']['ip'] for s in known.values()}
     addresses.update(private_address(ip) for ip in hints)
     fresh = await discover(addresses=addresses)
+    # Android sometimes drops a full cycle of DNS-SD replies. Retry only
+    # previously known or manually supplied peers, without another multicast.
+    if retry_missing:
+        missing = sorted(addresses - {s.ip for s in fresh})[:16]
+        if missing:
+            results = await asyncio.gather(*(query_staros(ip, 2) for ip in missing),
+                                           return_exceptions=True)
+            unique = {s.identity: s for s in fresh}
+            for replies in results:
+                if isinstance(replies, list):
+                    for speaker in replies:
+                        unique.setdefault(speaker.identity, speaker)
+            fresh = list(unique.values())
     live = {s.identity for s in fresh}
     if fresh:
         for s in fresh:

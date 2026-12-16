@@ -52,7 +52,7 @@ def make_app(digest, restart_event=None):
         return await handler(request)
 
     # No settings path means no automatic receivers or persisted remote keys.
-    app = application(Bridge(), restart_event, sberbox=True, host=HOST)
+    app = application(Bridge(retry_missing=True), restart_event, sberbox=True, host=HOST)
     app.middlewares.insert(0, guard)
     return app
 

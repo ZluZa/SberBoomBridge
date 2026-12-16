@@ -1,0 +1,4 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Keep PRoot in the foreground. Termux Ctrl+C closes the bridge.
+set -eu
+exec proot-distro login bridge -- bash /root/bridge/android/start.sh

@@ -53,8 +53,20 @@ class SberBoxTests(unittest.IsolatedAsyncioTestCase):
         for ip, status in [('127.0.0.1',400), ('example.org',400), (ROOMS[0].ip,200)]:
             response = await self.client.post('/do/discover', headers=self.headers,json={'ip':ip})
             self.assertEqual(response.status, status)
-        self.lookup.assert_awaited_with(hints=[ROOMS[0].ip])
+        self.lookup.assert_awaited_with(hints=[ROOMS[0].ip], retry_missing=True)
         self.lookup.return_value = ([], ROOMS)
         with patch('bridge.responds',return_value=True):
             response = await self.client.post('/do/discover',headers=self.headers,json={'ip':ROOMS[0].ip})
             self.assertEqual(response.status,400)
+
+    async def test_only_missing_speaker_retried(self):
+        import tempfile
+        from pathlib import Path
+        from speakers import with_cache
+        with tempfile.TemporaryDirectory() as root, patch('speakers.discover',return_value=[ROOMS[0]]), \
+                patch('speakers.query_staros',return_value=[ROOMS[1]]) as query:
+            fresh, cached = await with_cache(cache=Path(root)/'cache', hints=[s.ip for s in ROOMS],
+                                             retry_missing=True)
+            query.assert_awaited_once_with(ROOMS[1].ip, 2)
+            self.assertEqual(fresh,ROOMS)
+            self.assertEqual(cached,[])

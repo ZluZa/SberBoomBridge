@@ -234,7 +234,7 @@ function rooms(entries){
       selectBox.add(new Option(nameOf(d),key));
     }
     if(!entries.length){
-      list.textContent='Колонки не найдены. Проверьте Wi-Fi и доступ к локальной сети для Терминала.';
+      list.textContent=state.sberbox?'Колонки не найдены. Проверьте Wi-Fi или укажите адрес колонки ниже.':'Колонки не найдены. Проверьте Wi-Fi и доступ к локальной сети для Терминала.';
       selectBox.add(new Option('Нет колонок',''));
     }
   }
@@ -317,6 +317,8 @@ function prepareBox(){
   show('musicSources',false);show('boxNote',true);show('findBox',true);
   document.querySelector('[data-act="native"]').hidden=true;
   el('fallback').open=true;
+  el('bridgeLevels').querySelector('.level').hidden=true;
+  show('volume',false);
   el('fallback').querySelector('summary').textContent='Вход через браузер';
   put('loginNote','Сеанс Сбер ID действует до выхода или перезапуска Bridge.');
   put('keyNote','Ключ пульта хранится в памяти приставки до выхода или перезапуска Bridge.');

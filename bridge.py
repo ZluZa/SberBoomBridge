@@ -67,7 +67,8 @@ def explain(error):
 
 
 class Bridge:
-    def __init__(self, inputs_path=None):
+    def __init__(self, inputs_path=None, *, retry_missing=False):
+        self.retry_missing = retry_missing
         self.speakers = {}
         self.cached = set()
         self.source = 'sberhome-audio_' + str(uuid.uuid4())
@@ -125,7 +126,7 @@ class Bridge:
             hints = [s.ip for s in self.account.values() if s.ip]
             if extra_ip:
                 hints.append(extra_ip)
-            fresh, cached = await with_cache(hints=hints)
+            fresh, cached = await with_cache(hints=hints, retry_missing=self.retry_missing)
             available = await asyncio.gather(*(responds(s) for s in cached))
             self.reachable = {self.key(s) for s, ok in zip(cached, available) if ok}
             self.scanned = int(time.time())
@@ -424,7 +425,7 @@ class Bridge:
                 self.checked[key] = (speaker.ip, int(time.time()))
             finally:
                 await session.async_close()
-            self.status = 'SberCast подключён. Можно отправить короткий сигнал.'
+            self.status = 'SberCast подключён. Сертификат колонки проверен.'
             if action == 'probe':
                 return
             if action in ('test', 'file'):
