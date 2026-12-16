@@ -1,0 +1,15 @@
+.local/
+.venv/
+__pycache__/
+.DS_Store
+*.log
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.jks
+*.keystore
+*.apk
+*.tar.gz
+*.pyc
