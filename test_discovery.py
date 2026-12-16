@@ -39,7 +39,7 @@ class Discovery(unittest.IsolatedAsyncioTestCase):
 
     async def test_merge_and_deduplicate(self):
         a = Speaker('Room A','1','sberboom_aaa','10.254.253.5','multicast')
-        b = Speaker('Main','1','sberboom_bbb',IP,'direct')
+        b = Speaker('Room B','1','sberboom_bbb',IP,'direct')
 
         async def replies(host, seconds):
             self.assertIn(host, (GROUP, IP))
