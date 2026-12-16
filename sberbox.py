@@ -12,7 +12,7 @@ import sys
 from aiohttp import web
 from bridge import Bridge, LOCAL, application
 
-PORT = 5183
+PORT = 15183
 HOST = f'127.0.0.1:{PORT}'
 PASSWORD_HASH = LOCAL / 'panel.sha256'
 # SberCast speech and probe use WSS only. File and music also need UDP 10001.
