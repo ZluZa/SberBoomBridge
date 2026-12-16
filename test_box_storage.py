@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -16,6 +18,10 @@ from test_remote import Peer, ROOMS, eventually
 
 
 class BoxStorageTests(unittest.IsolatedAsyncioTestCase):
+    def test_clean_server_import(self):
+        subprocess.run([sys.executable, '-B', '-c', 'import sberbox'],
+                       cwd=Path(__file__).resolve().parent, check=True, timeout=60)
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'private'
         self.scan = self.enterContext(patch('bridge.with_cache', return_value=(ROOMS, [])))

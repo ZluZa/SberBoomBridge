@@ -8,7 +8,6 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from lan_remote import Pairing, RemoteError
 
 
 class Vault:
@@ -71,6 +70,7 @@ class Vault:
             raise ValueError('Invalid action')
 
     async def pairing(self, action, room, pairing=None):
+        from lan_remote import Pairing, RemoteError
         try:
             if room == 'sber-id':
                 raise ValueError()
