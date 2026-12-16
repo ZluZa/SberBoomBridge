@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import av
 from receiver import AIRPLAY_FRAME_MS, LOCAL
+from cast_quality import TIMINGS
 from aiosber.audio.stream import AudioStream
 
 BANDS = (60, 150, 400, 1000, 2500, 6000, 14000)
@@ -23,18 +24,21 @@ class Mix:
 
 
 class Room:
-    def __init__(self, label='', volume=100, bands=Mix.bands, airBitrate=64):
+    def __init__(self, label='', volume=100, bands=Mix.bands, airBitrate=64, airLatency='stable'):
         if not isinstance(label, str) or len(label) > 48:
             raise ValueError('room')
         if type(airBitrate) is not int or airBitrate not in AIRPLAY_FRAME_MS:
             raise ValueError('airBitrate')
         self.air_bitrate = airBitrate
+        if not isinstance(airLatency,str) or airLatency not in TIMINGS:
+            raise ValueError('airLatency')
+        self.air_latency = airLatency
         self.label = label.strip()
         self.mix = Mix(volume, tuple(bands))
 
     def settings(self):
         return dict(label=self.label, volume=self.mix.volume, bands=self.mix.bands,
-                    airBitrate=self.air_bitrate)
+                    airBitrate=self.air_bitrate, airLatency=self.air_latency)
 
 
 def read_rooms(path=PREFERENCES):

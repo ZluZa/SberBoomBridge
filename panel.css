@@ -126,12 +126,17 @@ input:not([type=checkbox],[type=range],[type=file]),textarea,select{background:#
 .pair{display:grid;grid-template-columns:minmax(0,1fr) 100px;gap:12px}
 .pair label{margin-bottom:0}
 #presets button[aria-pressed=true]{color:var(--accent);background:var(--green)}
-#outputQuality{padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid var(--line)}
-#outputRates{display:flex;gap:8px;margin:15px 0 10px}
-#outputRates button{flex:1;flex-direction:column;gap:2px;padding:10px 2px;border:1px solid transparent}
+#outputQuality{container-type:inline-size;padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+#outputRates,#latencyModes{display:flex;gap:8px;margin:15px 0 10px}
+#outputRates button,#latencyModes button{flex:1;flex-direction:column;gap:2px;padding:10px 2px;border:1px solid transparent}
 @media(max-width:365px){#outputRates{gap:4px}#outputRates button,#outputRates small{font-size:12px}}
-#outputRates button[aria-pressed=true]{color:var(--accent);border-color:#56ac94;background:#eaf8f3}
+#outputQuality button[aria-pressed=true]{color:var(--accent);border-color:#56ac94;background:#eaf8f3}
 #outputRates button[aria-pressed=true] small{color:inherit}
+#latencyHeading{margin-top:18px}
+#latencyHeading h3{margin:0;font-size:16px}
+#latencyModes{margin-top:10px}
+@container (max-width:365px){#latencyModes{gap:4px}#latencyModes button{font-size:12px}}
+@container (max-width:276px){#latencyModes{flex-direction:column}}
 #eq{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin:26px 0 13px}
 #eq label{display:grid;grid-template-rows:auto 206px auto;justify-items:center;align-items:center;gap:4px;margin:0;font-size:13px}
 #eq output{color:var(--accent)}

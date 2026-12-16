@@ -208,6 +208,11 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.post('/do/mix',headers=headers,json={'airBitrate':192})).status,400)
                 self.assertEqual(self.b.room(self.key).mix.volume,25)
                 self.assertEqual(self.b.room(self.key).air_bitrate,128)
+                response=await client.post('/do/mix',headers=headers,json={'airLatency':'minimum'})
+                d=(await response.json())['devices'][self.key]
+                self.assertEqual((d['airLatency'],d['airBitrate'],d['volume']),('minimum',128,25))
+                self.assertEqual((await client.post('/do/mix',headers=headers,json={'airLatency':0})).status,400)
+                self.assertEqual(self.b.room(self.key).air_latency,'minimum')
                 self.assertEqual((await client.post('/do/mix',headers=headers,json={'volume':-1})).status,400)
                 self.assertEqual((await client.post('/do/address',headers=headers,json={'address':'1.1.1.1'})).status,400)
                 self.assertEqual((await client.post('/ask',headers={'Host':HOST})).status,403)

@@ -80,6 +80,18 @@ function select(key){
 }
 el('device').onchange=()=>select(el('device').value);
 const rates=document.querySelectorAll('#outputRates button');
+const latencyModes=document.querySelectorAll('#latencyModes button');
+const latencyNames={stable:'Стабильный',fast:'Быстрый',minimum:'Минимальная'};
+const latencyNotes={
+  stable:'Обычный запас времени на подключение и передачу звука.',
+  fast:'Сокращает время запуска. Если звук прерывается, выберите «Стабильный».',
+  minimum:'Самый короткий буфер. Возможны пропуски в начале трека и заикания.'
+};
+for(const button of latencyModes)button.onclick=async()=>{
+  const key=selected, airLatency=button.dataset.latency;
+  if(!state?.devices[key]?.airLatency||airLatency===state.devices[key].airLatency)return;
+  if(await run('mix',{airLatency},key))put('saved','Режим задержки сохранён на Mac');
+};
 for(const button of rates)button.onclick=async()=>{
   const key=selected, airBitrate=+button.dataset.rate;
   if(!state?.devices[key]?.airBitrate||airBitrate===state.devices[key].airBitrate)return;
@@ -100,6 +112,14 @@ function renderQuality(d){
     configured===128?'Пробный режим. Если звук пропадёт или начнёт прерываться, выберите 64 кбит/с и подключитесь заново.':
     'Для этой комнаты. Битрейт меняется при следующей передаче.';
   put('outputNote',note);
+  const mode=d.airLatency, live=d.streamLatency;
+  for(const button of latencyModes){
+    button.disabled=!mode;
+    button.setAttribute('aria-pressed',String(button.dataset.latency===(mode||'stable')));
+  }
+  put('latencyNow',live?'Сейчас · '+latencyNames[live]:'');
+  put('latencyNote',!mode?'Выбор задержки появится после перезапуска Bridge.':
+    (live&&live!==mode?'Новый режим включится при следующей передаче. ':'')+latencyNotes[mode]);
 }
 const lastGain=new Map();
 function makeCard(key){

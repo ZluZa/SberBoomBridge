@@ -17,7 +17,7 @@ from aiohttp import web
 from speakers import with_cache, Speaker, private_address, responds
 from receiver import packets, receive, encode_blocks, pcm_blocks, LOCAL, AIRPLAY_FRAME_MS
 from receiver import spotify, spotify_binary, SpotifyKeyError
-from cast_quality import ShortFrameSession
+from cast_quality import AirPlaySession
 from automation import Automation
 from auto_inputs import AutoInputs, SETTINGS, audible, burst
 from airplay_volume import AirPlayVolume
@@ -77,6 +77,7 @@ class Bridge:
         self.status = 'Поиск колонок в локальной сети…'
         self.frames = 0
         self.stream_rate = None
+        self.stream_latency = None
         self.stage = ''
 
         self.account = {}
@@ -109,6 +110,7 @@ class Bridge:
         save_rooms({**self.rooms, key:new})
         room.label, room.mix = new.label, new.mix
         room.air_bitrate = new.air_bitrate
+        room.air_latency = new.air_latency
 
     def merge(self):
         current = {**self.account, **self.found}
@@ -159,6 +161,7 @@ class Bridge:
                           (not active or self.action in ('air2','hybrid2')) else '',
                 volumeBeforeAirPlay=self.air_volume.saved.get(key),
                 streamBitrate=self.stream_rate if active else None,
+                streamLatency=self.stream_latency if active else None,
                 volumeNotice=self.air_volume.notes.get(key,'') if active or key in self.air_volume.saved else '',
                 remote=self.remotes.snapshot(key),
                 seen=seen, discovery=speaker.via if seen else None,
@@ -273,7 +276,7 @@ class Bridge:
         self.login_store.token = None
         self.status = 'Сеанс завершён. Данные входа удалены из памяти приложения.'
 
-    async def session(self, speaker, bitrate=64):
+    async def session(self, speaker, bitrate=64, latency='stable'):
         if not speaker.ip:
             raise WindowError('Адрес колонки неизвестен. Укажите его в настройках комнаты.')
         self.stage = 'Проверка доступа Сбер ID'
@@ -297,8 +300,9 @@ class Bridge:
                 return client.open_raw_channel()
 
             options['ws_factory'] = channel
-        if bitrate != 64:
-            return ShortFrameSession(speaker.ip, device, self.source, bitrate=bitrate, **options)
+        if bitrate != 64 or latency != 'stable':
+            return AirPlaySession(speaker.ip, device, self.source, bitrate=bitrate,
+                                  latency=latency, **options)
         return SberCastSession(speaker.ip, device, self.source, **options)
 
     def progress(self, count):
@@ -354,21 +358,22 @@ class Bridge:
     async def play_airplay(self,speaker,blocks):
         # Snapshot once per burst. Changing the room preference must never
         # change encoder duration halfway through an open SberCast session.
-        rate = self.room(self.key(speaker)).air_bitrate
-        self.stream_rate = rate
+        room = self.room(self.key(speaker))
+        rate, latency = room.air_bitrate, room.air_latency
+        self.stream_rate, self.stream_latency = rate, latency
         try:
-            await self.play(speaker,encode_blocks(blocks,rate),bitrate=rate)
+            await self.play(speaker,encode_blocks(blocks,rate),bitrate=rate,latency=latency)
         finally:
-            self.stream_rate = None
+            self.stream_rate = self.stream_latency = None
 
-    async def play(self, speaker, stream, *, bitrate=64):
+    async def play(self, speaker, stream, *, bitrate=64, latency='stable'):
         async with contextlib.aclosing(stream):
             first = await anext(stream)
             async def ready():
                 yield first
                 async for packet in stream:
                     yield packet
-            session = await self.session(speaker,bitrate=bitrate)
+            session = await self.session(speaker,bitrate=bitrate,latency=latency)
             self.stage = 'Синхронизация и отправка аудио'
             self.frames = 0
             try:

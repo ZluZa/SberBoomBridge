@@ -85,6 +85,13 @@
 <button data-rate="256" aria-pressed="false" hidden>256 кбит/с<small>Тестовый</small></button>
 </div>
 <small id="outputNote" role="status"></small>
+<div class="row split" id="latencyHeading"><h3>Задержка</h3><small id="latencyNow"></small></div>
+<div id="latencyModes" role="group" aria-label="Задержка AirPlay" aria-describedby="latencyNote">
+<button data-latency="stable" aria-pressed="false" disabled>Стабильный</button>
+<button data-latency="fast" aria-pressed="false" disabled>Быстрый</button>
+<button data-latency="minimum" aria-pressed="false" disabled>Минимальная</button>
+</div>
+<small id="latencyNote" role="status"></small>
 </div>
 <div class="row split"><h2>Эквалайзер</h2><button id="reset">Сбросить</button></div>
 <p>Для AirPlay, Spotify и файлов с этого Mac. Чтобы оставить запас для усиленных частот, Bridge немного снижает общий уровень.</p>
