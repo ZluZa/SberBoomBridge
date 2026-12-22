@@ -248,3 +248,9 @@ body[data-view=remote] #deck{padding-bottom:30px}
   .roomCard .room,.roomCard .room[aria-pressed=true]{padding:12px 10px 8px}
   .miniFoot{padding-left:10px}
 }
+#planLogin{background:#172e30;color:white;min-height:44px}
+#planLogin:hover:enabled{background:#274649}
+#planAccount{overflow-wrap:anywhere}
+#speechTarget{margin:-8px 0 15px}
+#askStatus:empty,#planStatus:empty{display:none}
+#askStatus{font-size:14px}

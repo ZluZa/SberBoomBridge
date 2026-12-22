@@ -108,13 +108,35 @@
 </section>
 <section class="page" id="voice" hidden>
 <h2>Голосовые ответы</h2>
-<p>Задайте вопрос или впишите готовую реплику. Проверьте текст перед озвучкой голосом Салюта.</p>
-<label>Источник текста<select id="provider"><option value="manual">Свой текст</option><option value="openai">ChatGPT · OpenAI API</option><option value="ollama">Ollama на этом Mac</option></select></label>
+<p>Задайте вопрос или впишите готовую реплику. Колонка прочитает текст голосом Салюта.</p>
+<label>Источник текста<select id="provider"><option value="manual">Свой текст</option><option value="chatgpt">ChatGPT · подписка</option><option value="openai">OpenAI API · отдельный ключ</option><option value="ollama">Ollama на этом Mac</option></select></label>
 <div id="modelFields" hidden>
+<div id="chatgpt" hidden>
+<div id="planConnect">
+<label id="planChoice" hidden>Аккаунт ChatGPT<select id="planAccounts"></select></label>
+<div class="row"><button id="planLogin">Продолжить с ChatGPT</button><button id="planCancel" hidden>Отменить вход</button></div>
+<div id="planOnMac" hidden>
+<p>Для входа откройте на Mac с подключённым ADB <a href="http://127.0.0.1:15183/#voice" target="_blank" rel="noopener noreferrer">локальную панель SberBox</a>. Выберите «ChatGPT · подписка» и войдите в аккаунт. Затем вернитесь сюда и обновите статус.</p>
+<button id="planReload">Обновить статус входа</button>
+<small class="note">После входа Mac можно отключить. Сеанс действует до выхода или перезапуска Bridge.</small>
+</div>
+<small class="note" id="planHint">В браузере разрешите использование подписки. Вход действует до перезапуска Bridge. В России ChatGPT официально недоступен.</small>
+</div>
+<div id="planReady" hidden>
+<div class="row split"><strong id="planAccount"></strong><button id="planLogout">Выйти из ChatGPT</button></div>
+<label>Модель<select id="planModel"></select></label>
+<small>Каждый вопрос отправляется отдельно и расходует лимит подписки. История и память ChatGPT не подключены.</small>
+</div>
+<p id="planStatus" role="status"></p>
+</div>
 <div id="openai"><small>В России OpenAI API официально недоступен. В поддерживаемых странах нужен отдельный API-ключ. Вопрос передаётся в OpenAI, возможна плата за запрос.</small>
 <label>Ключ OpenAI<input id="apiKey" type="password" maxlength="512" autocomplete="off" placeholder="Только для этого запроса"></label></div>
 <label id="ollama">Установленная модель Ollama<input id="model" placeholder="Например, qwen3:4b" maxlength="100"></label>
-<label>Вопрос<textarea id="question" maxlength="2000" rows="3" placeholder="Что вы хотите узнать?"></textarea></label>
+<label id="questionLabel">Вопрос<textarea id="question" maxlength="2000" rows="3" placeholder="Что вы хотите узнать?"></textarea></label>
+<div id="planSpeech" hidden>
+<label class="check"><input type="checkbox" id="autoSpeak" checked>Автоматически озвучить ответ</label>
+<small id="speechTarget"></small>
+</div>
 <button id="ask">Получить ответ</button><p id="askStatus" role="status"></p></div>
 <label>Текст для колонки<textarea id="phrase" rows="5" maxlength="1000" placeholder="Например, ужин готов"></textarea></label>
 <button data-act="speak" class="primary"><i data-icon="volume"></i>Озвучить</button>

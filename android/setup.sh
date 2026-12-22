@@ -31,4 +31,4 @@ fetch_module ha-sberhome dzerik/ha-sberhome 0839ccef4eabb9e8f42b6944a5d05644ad13
 fetch_module sboom_ha TohaRG2/sboom_ha 06d9d733c5e054e28b6055b1268d75fc431e5fa3
 ln -sfn ha-sberhome/custom_components/sberhome/aiosber .local/aiosber
 bash prepare-lan.sh
-.venv/bin/python -c 'import sberbox, av, sys; print("Bridge imports OK", sys.version.split()[0], "PyAV", av.__version__)'
+.venv/bin/python -c 'import sberbox, av, sys, jwt; assert jwt.algorithms.has_crypto; print("Bridge imports OK", sys.version.split()[0], "PyAV", av.__version__)'

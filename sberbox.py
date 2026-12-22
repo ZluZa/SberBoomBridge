@@ -40,7 +40,7 @@ LOGIN_ACTIONS = frozenset({'remember','forgetLogin','restoreLogin'})
 
 
 def make_app(digest, restart_event=None, *, lan=None, bridge=None):
-    bridge = bridge or Bridge(retry_missing=True)
+    bridge = bridge or Bridge(retry_missing=True, login_host=HOST)
     permitted = ACTIONS | LOGIN_ACTIONS if bridge.vault else ACTIONS
     https_host = f"{lan.ip}:{PORT}" if lan else None
     if not re.fullmatch('[a-f0-9]{64}', digest):
@@ -74,7 +74,7 @@ async def serve():
     restart = asyncio.Event()
     config = LOCAL / 'lan.conf'
     lan = home_interface(config.read_text().strip()) if config.exists() else None
-    bridge = Bridge(retry_missing=True, vault=Vault(LOCAL / 'vault'))
+    bridge = Bridge(retry_missing=True, login_host=HOST, vault=Vault(LOCAL / 'vault'))
     app = make_app(PASSWORD_HASH.read_text().strip(), restart, lan=lan, bridge=bridge)
     runner = web.AppRunner(app, handle_signals=True, access_log=None, shutdown_timeout=4)
     await runner.setup()

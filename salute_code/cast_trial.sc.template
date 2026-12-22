@@ -1,0 +1,25 @@
+theme: /
+    state: Start
+        q!: $regex</start>
+        q!: * домашний мост *
+        a: Проверка голоса. Для выхода скажите «Хватит». Спросите, почему небо голубое. || auto_listening = true
+
+    state: Ask
+        q!: почему небо голубое
+        script:
+            var phrase = String($request.query).toLowerCase().replace(/ё/g, "е").replace(/[?!.]+$/, "").trim();
+            if (phrase === "почему небо голубое") {
+                try {
+                    var received = $http.query("TRIAL_ENDPOINT", {method:"POST", headers:{"Content-Type":"application/json"}, body:{question:phrase}, dataType:"json", timeout:4000});
+                    $temp.message = received.status == 202 ? "Вопрос принят." : "Нет подтверждения от моста.";
+                } catch (e) {
+                    $temp.message = "Ошибка отправки.";
+                }
+            } else {
+                $temp.message = "Для проверки спросите, почему небо голубое.";
+            }
+        a: {{$temp.message}} || auto_listening = false
+
+    state: Fallback
+        event!: noMatch
+        a: Для проверки спросите, почему небо голубое. || auto_listening = true

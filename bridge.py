@@ -24,6 +24,7 @@ from airplay_volume import AirPlayVolume
 from lan_remote import Remotes, RemoteError
 from sound import Room, Mix, BANDS, Equalizer, MusicFile, read_rooms, save_rooms
 from answers import answer, AnswerError
+from chatgpt_plan import ChatGPTPlan, safe_message
 from tv_audio import TV, TVError, route_burst, notes
 from native_login import WindowError, authorize
 from saved_login import SavedLogin
@@ -67,7 +68,7 @@ def explain(error):
 
 
 class Bridge:
-    def __init__(self, inputs_path=None, *, retry_missing=False, vault=None):
+    def __init__(self, inputs_path=None, *, retry_missing=False, vault=None, login_host=HOST):
         self.vault = vault
         self.restore_enabled = False
         self.login_retry = 0
@@ -100,6 +101,8 @@ class Bridge:
         self.air_volume = AirPlayVolume(inputs_path.with_name('volume-restore.json') if inputs_path else None)
         self.senders = {}
         self.ask_lock = asyncio.Lock()
+        self.chatgpt = ChatGPTPlan(LOCAL / 'chatgpt-clients.json', login_host)
+        self.speech_session = uuid.uuid4().hex
 
     @staticmethod
     def key(speaker):
@@ -282,6 +285,7 @@ class Bridge:
         self.status = 'Остановлено.'
 
     async def close(self):
+        self.speech_session = uuid.uuid4().hex
         self.inputs.paused = True
         await self.stop()
         await self.inputs.close()
@@ -490,13 +494,14 @@ class Bridge:
 
 def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_host=None):
     instance = uuid.uuid4().hex
+    plan = bridge.chatgpt
 
     def restarting():
         return restart_event is not None and restart_event.is_set()
 
     def can_restart():
         return (restart_event is not None and not restarting()
-                and not bridge.lock.locked() and not bridge.ask_lock.locked()
+                and not bridge.lock.locked() and not bridge.ask_lock.locked() and not plan.lock.locked()
                 and (bridge.task is None or bridge.task.done())
                 and not any(r.phase in ('connecting', 'pairing', 'reading')
                             for r in bridge.remotes.items.values()))
@@ -523,7 +528,8 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                             charset='utf-8')
 
     def snapshot():
-        result = dict(bridge.state(), instance=instance, canRestart=can_restart(), sberbox=sberbox)
+        result = dict(bridge.state(), instance=instance, canRestart=can_restart(), sberbox=sberbox,
+                      speechSession=bridge.speech_session)
         if sberbox:
             result.update(boxStorage=bool(bridge.vault), tvConfigured=False, airVolumeSupported=False, spotify=False)
         return result
@@ -551,12 +557,61 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         restart_event.set()
         return web.json_response({'restarting': True}, status=202)
 
+    async def chatgpt(request):
+        data = await payload(request)
+        action = data.get('action')
+        if plan.lock.locked():
+            raise web.HTTPConflict()
+        async with plan.lock:
+            try:
+                if action == 'begin':
+                    if sberbox and request.secure:
+                        raise web.HTTPBadRequest(text='Откройте локальную панель SberBox через ADB на Mac для входа в ChatGPT.')
+                    return web.json_response({'url': plan.begin(data.get('client', ''))})
+                if action == 'logout':
+                    await plan.logout()
+                elif action == 'cancel':
+                    plan.pending = None
+                elif action != 'status':
+                    raise web.HTTPBadRequest()
+                return web.json_response(plan.info())
+            except web.HTTPException:
+                raise
+            except Exception as exc:
+                raise web.HTTPBadRequest(text=safe_message(exc)) from None
+
+    async def callback(request):
+        if sberbox and request.secure:
+            raise web.HTTPNotFound()
+        if request.method != 'GET' or restarting() or plan.lock.locked():
+            raise web.HTTPConflict()
+        async with plan.lock:
+            try:
+                await plan.finish(request.query)
+                message = 'ChatGPT подключён. Закройте вкладку и вернитесь в SberBoom Bridge.'
+            except Exception as exc:
+                message = safe_message(exc)
+                if plan.pending is None:
+                    plan.notice = message
+        return web.Response(text=message, headers={'X-Content-Type-Options':'nosniff'})
+
     async def ask(request):
         if bridge.ask_lock.locked():
             raise web.HTTPConflict()
         async with bridge.ask_lock:
             try:
-                result = await answer(**await payload(request))
+                data = await payload(request)
+                if data.get('provider') == 'chatgpt':
+                    if plan.lock.locked() or plan.pending:
+                        raise web.HTTPConflict()
+                    async with plan.lock:
+                        try:
+                            result = await plan.ask(data.get('question'), data.get('model'),
+                                                    data.get('generation'))
+                        except Exception as exc:
+                            raise web.HTTPBadRequest(text=safe_message(exc)) from None
+                else:
+                    result = await answer(**data)
                 return web.json_response({'answer':result})
             except AnswerError as error:
                 raise web.HTTPBadRequest(text=str(error))
@@ -717,7 +772,12 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                             text='Дождитесь подключения пульта этой комнаты.')
                     data = await request.read() if which == 'file' else None
                     if which == 'speak':
-                        data = (await payload(request)).get('text')
+                        speech = await payload(request)
+                        if 'speechSession' in speech and (
+                                speech['speechSession'] != bridge.speech_session
+                                or not plan.session or speech.get('generation') != plan.session.generation):
+                            raise web.HTTPPreconditionFailed(text='Сеанс изменился. Ответ оставлен на экране.')
+                        data = speech.get('text')
                         if not isinstance(data,str) or not 0 < len(data.strip()) <= 1000:
                             raise web.HTTPBadRequest(text='Озвучка принимает от 1 до 1000 символов.')
                     if which == 'spotify' and not spotify_binary():
@@ -749,6 +809,8 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
     app.router.add_get('/panel.css', asset)
     app.router.add_get('/boom.svg', asset)
     app.router.add_post('/ask', ask)
+    app.router.add_post('/chatgpt', chatgpt)
+    app.router.add_get('/auth/callback', callback)
     app.router.add_post('/remote', remote)
     app.router.add_post('/restart', restart)
     app.router.add_get('/state', state)

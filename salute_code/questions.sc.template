@@ -1,0 +1,38 @@
+theme: /
+    state: Start
+        q!: $regex</start>
+        q!: * домашний мост *
+        script:
+            if ($client.bridgeWindow !== "WINDOW_ID") {
+                $client.bridgeWindow = "WINDOW_ID";
+                $client.bridgeCount = 0;
+            }
+            $client.bridgeReadyUntil = Math.min(Date.now() + 60000, WINDOW_END);
+        if: Date.now() < $client.bridgeReadyUntil && $client.bridgeCount < 3
+            a: Слушаю. || auto_listening = true
+        else:
+            a: Проверка завершена. || auto_listening = false
+
+    state: Question
+        event!: noMatch
+        script:
+            var phrase = String($request.query || $parseTree.text || "").trim();
+            var tickets = TICKETS;
+            var index = $client.bridgeCount;
+            if (!(Date.now() < $client.bridgeReadyUntil) || $client.bridgeWindow !== "WINDOW_ID" || Date.now() >= WINDOW_END || !tickets[index]) {
+                $temp.message = "Мост сейчас отключён.";
+            } else if (/^(хватит|стоп|выход|отмена|закончи|закрыть|\/stop)[!?.]*$/i.test(phrase)) {
+                $temp.message = "Хорошо.";
+            } else if (!phrase || phrase.length > 2000) {
+                $temp.message = "Запустите навык ещё раз и задайте короткий вопрос.";
+            } else {
+                $client.bridgeCount = index + 1;
+                try {
+                    var received = $http.query("TRIAL_ENDPOINT", {method:"POST", headers:{"Content-Type":"application/json"}, body:{question:phrase, ticket:tickets[index]}, dataType:"json", timeout:4000});
+                    $temp.message = received.status == 202 ? "Секунду." : received.status == 409 ? "Ещё отвечаю на предыдущий вопрос." : "Мост не принял вопрос.";
+                } catch (e) {
+                    $temp.message = "Не удалось подтвердить отправку.";
+                }
+            }
+            $client.bridgeReadyUntil = 0;
+        a: {{$temp.message}} || auto_listening = false

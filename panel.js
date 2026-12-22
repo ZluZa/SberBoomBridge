@@ -38,7 +38,7 @@ function navigate(){
   show('device',view!=='rooms'&&view!=='apps');
   window.scrollTo(0,0);
 }
-window.onhashchange=navigate;
+window.onhashchange=()=>{speechRevision++;navigate();};
 navigate();
 const presets={'Ровный':[0,0,0,0,0,0,0],'Бас':[6,4,1,0,0,0,0],'Речь':[-5,-3,0,2,4,2,0],'Ночь':[-5,-3,-1,1,2,0,-3]};
 const sources={air2:'AirPlay 2',air1:'AirPlay 1',spotify:'Spotify Connect',file:'Аудиофайл',test:'Тихий сигнал',speak:'Озвучка',tvtest:'Тест ТВ',hybrid1:'Авто · AirPlay 1',hybrid2:'Авто · AirPlay 2'};
@@ -76,6 +76,7 @@ el('manualAddress').onsubmit=e=>{
 };
 function select(key){
   resetSliders();
+  if(key!==selected)speechRevision++;
   selected=key;
   edited=false;
   sessionStorage.setItem('room',selected);
@@ -345,9 +346,11 @@ function prepareBox(s){
 }
 function render(s){
   if(s.sberbox&&!state?.sberbox)prepareBox(s);
+  if(state&&state.instance!==s.instance&&usingPlan())planAction();
   state=s;online=true;
   const entries=Object.entries(s.devices);
   if(!s.devices[selected]){
+    if(selected)speechRevision++;
     const remembered=sessionStorage.getItem('room');
     selected=s.active||(s.devices[remembered]?remembered:entries[0]?.[0])||'';
   }
@@ -419,6 +422,7 @@ function render(s){
     b.disabled=automatic(a)||a!=='logout'&&(s.busy||(!d&&!['scan','native'].includes(a))||
       (a==='scan'&&s.scanning)||(a==='spotify'&&!s.spotify));
   }
+  voiceControls();
   el('pick').disabled=s.busy||!d;
   if(s.sberbox){el('volume').disabled=true;show('outputQuality',false);}
   el('account').disabled=s.busy&&!s.signed;
@@ -499,23 +503,129 @@ el('file').onchange=()=>{
   if(!file?.size||file.size>33554432)return error('Выберите аудиофайл до 32 МБ.');
   start('file',file);
 };
+let plan={}, planTimer, planRevision=0, asking=false, speechRevision=0;
+const usingPlan=()=>el('provider').value==='chatgpt';
+const automaticSpeech=()=>usingPlan()&&el('autoSpeak').checked;
+function voiceControls(){
+  const auto=automaticSpeech(), d=state?.devices[selected];
+  const signed=!!plan.active;
+  show('planSpeech',usingPlan()&&signed);
+  show('questionLabel',!usingPlan()||signed);
+  show('ask',!usingPlan()||signed);
+  el('ask').disabled=asking||(usingPlan()&&(!signed||!el('planModel').value));
+  el('ask').classList.toggle('primary',usingPlan());
+  put('ask',asking?'Получаю ответ…':auto?'Спросить и озвучить':'Получить ответ');
+  show('speechTarget',auto);
+  if(auto)put('speechTarget',!state?.signed?'Для озвучки войдите в Сбер ID.':
+    !d?'Выберите колонку.':!d.account?'Выберите колонку из своего Сбер ID.':
+    !d.address?'Укажите адрес колонки в настройках комнаты.':
+    'Колонка «'+nameOf(d)+'». Ответ получит сервис Сбера. Озвучка может прервать звук ТВ.');
+}
+function renderPlan(info){
+  const previous=el('planModel').value;
+  const same=plan.generation===info.generation;
+  plan=info;
+  show('planConnect',!info.active);
+  show('planReady',!!info.active);
+  const localLogin=state?.sberbox&&location.protocol==='https:';
+  show('planOnMac',localLogin&&!info.pending);
+  show('planChoice',!localLogin&&!!info.accounts.length&&!info.pending);
+  show('planLogin',!localLogin&&!info.pending);
+  show('planHint',!localLogin);
+  show('planCancel',info.pending);
+  const label=id=>'Аккаунт '+(info.accounts.indexOf(id)+1)+' · '+id.slice(-6);
+  el('planAccounts').replaceChildren(...info.accounts.map(id=>new Option(label(id),id)),new Option('Добавить аккаунт',''));
+  put('planAccount',info.active?'ChatGPT · '+label(info.active):'');
+  el('planModel').replaceChildren(...Object.entries(info.models).map(([id,name])=>new Option(name,id)));
+  if(same&&Object.hasOwn(info.models,previous))el('planModel').value=previous;
+  put('planStatus',info.pending?'Завершите вход во вкладке ChatGPT.':info.notice);
+  voiceControls();
+}
+async function planAction(action='status',tab=null){
+  clearTimeout(planTimer);
+  const rev=++planRevision;
+  for(const id of ['planLogin','planCancel','planLogout'])el(id).disabled=true;
+  try{
+    const info=await request('/chatgpt',{action,client:el('planAccounts').value},'');
+    if(rev!==planRevision){tab?.close();return;}
+    if(tab){
+      tab.opener=null;
+      tab.location.replace(info.url);
+      show('planCancel',true);show('planLogin',false);show('planChoice',false);
+      put('planStatus','Завершите вход во вкладке ChatGPT.');
+    }else renderPlan(info);
+    if(tab||info.pending)planTimer=setTimeout(()=>planAction(),1200);
+  }catch(e){
+    tab?.close();
+    put('planStatus',e.message);
+    if(action==='status'&&!el('planCancel').hidden)planTimer=setTimeout(()=>planAction(),1800);
+  }finally{
+    if(rev===planRevision)for(const id of ['planLogin','planCancel','planLogout'])el(id).disabled=asking;
+  }
+}
+el('planLogin').onclick=()=>{
+  const tab=window.open('about:blank','_blank');
+  if(tab)planAction('begin',tab);
+  else put('planStatus','Разрешите открыть вкладку для входа в ChatGPT.');
+};
+el('planReload').onclick=()=>planAction();
+window.addEventListener('focus',()=>{
+  if(state?.sberbox&&usingPlan()&&!asking&&!plan.active&&!plan.pending&&!el('planLogin').disabled)planAction();
+});
+el('planCancel').onclick=()=>planAction('cancel');
+el('planLogout').onclick=()=>{
+  el('question').value=el('phrase').value='';
+  put('askStatus','');
+  planAction('logout');
+};
+el('autoSpeak').onchange=voiceControls;
 el('provider').onchange=()=>{
   const p=el('provider').value;
   show('modelFields',p!=='manual');show('openai',p==='openai');show('ollama',p==='ollama');
+  show('chatgpt',usingPlan());
   el('apiKey').value='';put('askStatus','');
+  voiceControls();
+  if(usingPlan())planAction();
 };
 el('ask').onclick=async()=>{
-  if(!el('question').value.trim())return error('Введите вопрос.');
-  const data={provider:el('provider').value,question:el('question').value.trim(),key:el('apiKey').value.trim(),model:el('model').value.trim()};
+  if(asking)return;
+  const question=el('question').value.trim(), auto=automaticSpeech();
+  if(!question)return error('Введите вопрос.');
+  const key=selected, target=state?.devices[key], session=state?.speechSession;
+  if(auto){
+    if(!state?.signed)return modal('auth','Вход в Сбер ID');
+    if(!target?.account)return error('Выберите колонку из своего Сбер ID.');
+    if(!target.address)return modal('manualAddress','Адрес колонки');
+    if(!online||pending||state.busy)return error('Дождитесь готовности Bridge.');
+  }
+  const route=speechRevision;
+  const data=usingPlan()?{provider:'chatgpt',question,model:el('planModel').value,generation:plan.generation}:
+    {provider:el('provider').value,question,key:el('apiKey').value.trim(),model:el('model').value.trim()};
   el('apiKey').value='';
-  for(const id of ['ask','provider','phrase'])el(id).disabled=true;
-  put('askStatus','Жду ответ модели…');
+  const controls=['provider','phrase','planModel','planLogout','autoSpeak','question'];
+  asking=true;
+  for(const id of controls)el(id).disabled=true;
+  voiceControls();
+  put('askStatus',auto?'Жду ответ для «'+nameOf(target)+'»…':'Жду ответ модели…');
   try{
     const result=await request('/ask',data,'');
     el('phrase').value=result.answer;
-    put('askStatus','Ответ готов. Проверьте его перед озвучкой.');
-  }catch(e){put('askStatus',e.message);}
-  finally{for(const id of ['ask','provider','phrase'])el(id).disabled=false;}
+    if(!auto)return put('askStatus','Ответ готов. Проверьте его перед озвучкой.');
+    if(key!==selected||route!==speechRevision||!online||pending||state.busy||!state.signed||
+       !state.devices[key]?.account||session!==state.speechSession||document.body.dataset.view!=='voice')
+      return put('askStatus','Ответ готов. Комната или состояние Bridge изменились, автоозвучка отменена.');
+    put('askStatus','Отправляю ответ на «'+nameOf(target)+'»…');
+    const sent=await run('speak',{text:result.answer,speechSession:session,generation:data.generation},key);
+    put('askStatus',sent?'Запрошена озвучка в «'+nameOf(target)+'». Статус передачи виден в сеансе Bridge.':
+      'Ответ готов. Не удалось запустить озвучку.');
+  }catch(e){
+    put('askStatus',e.message);
+    if(usingPlan())planAction();
+  }finally{
+    asking=false;
+    for(const id of controls)el(id).disabled=false;
+    voiceControls();
+  }
 };
 el('tls').onchange=()=>el('port').value=el('tls').checked?8883:1883;
 el('mqttForm').onsubmit=e=>{

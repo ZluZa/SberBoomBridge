@@ -118,5 +118,18 @@ class SberBoxTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await request(dict(headers,Host=HOST)),403)
                     self.assertEqual(await request(dict(headers,Origin='http://' + host)),403)
                     self.assertEqual(await request(headers),200)
+                    blocked=await client.session.post(url+'/chatgpt',headers=headers,
+                        json={'action':'begin'},ssl=client_ctx)
+                    self.assertEqual(blocked.status,400)
+                    rejected=await client.session.get(url+'/auth/callback',headers=headers,ssl=client_ctx)
+                    self.assertEqual(rejected.status,404)
+            from salute_skill import panel_options
+            with patch('salute_skill.sys.stdin.isatty',return_value=True), \
+                    patch('salute_skill.getpass.getpass',return_value='demo'):
+                opts=panel_options(root)
+            self.assertEqual(opts['base_url'], 'https://' + host)
+            self.assertEqual(opts['headers']['Origin'], opts['base_url'])
+            self.assertTrue(opts['verify'].check_hostname)
+            self.assertEqual(opts['auth'],('bridge','demo'))
             configure('off',root)
             self.assertFalse((root/'lan.conf').exists())
