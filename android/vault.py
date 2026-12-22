@@ -19,7 +19,7 @@ class Vault:
         self.master = self.root / 'device.key'
 
     def path(self, name):
-        if not re.fullmatch(r'sber-id|[0-9a-f]{16}', name):
+        if not re.fullmatch(r'sber-id|chatgpt|[0-9a-f]{16}', name):
             raise ValueError('Invalid record')
         return self.root / (name + '.enc')
 
@@ -72,7 +72,7 @@ class Vault:
     async def pairing(self, action, room, pairing=None):
         from lan_remote import Pairing, RemoteError
         try:
-            if room == 'sber-id':
+            if not re.fullmatch(r'[0-9a-f]{16}', room):
                 raise ValueError()
             payload = json.dumps(vars(pairing)).encode() if pairing else b''
             raw = await self.item(action, room, payload)

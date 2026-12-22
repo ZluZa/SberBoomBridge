@@ -531,6 +531,11 @@ function renderPlan(info){
   show('planOnMac',localLogin&&!info.pending);
   show('planChoice',!localLogin&&!!info.accounts.length&&!info.pending);
   show('planLogin',!localLogin&&!info.pending);
+  show('planRememberOption',!!info.storage&&!localLogin&&!info.pending);
+  show('planStorage',!!info.storage&&!!info.active);
+  put('planSaved',info.saved?'Вход сохранён на SberBox':'Вход до перезапуска Bridge');
+  show('planToggle',!!info.renewable);
+  put('planToggle',info.saved?'Отключить автовход':'Запомнить вход на SberBox');
   show('planHint',!localLogin);
   show('planCancel',info.pending);
   const label=id=>'Аккаунт '+(info.accounts.indexOf(id)+1)+' · '+id.slice(-6);
@@ -544,14 +549,14 @@ function renderPlan(info){
 async function planAction(action='status',tab=null){
   clearTimeout(planTimer);
   const rev=++planRevision;
-  for(const id of ['planLogin','planCancel','planLogout'])el(id).disabled=true;
+  for(const id of ['planLogin','planCancel','planLogout','planToggle'])el(id).disabled=true;
   try{
-    const info=await request('/chatgpt',{action,client:el('planAccounts').value},'');
+    const info=await request('/chatgpt',{action,client:el('planAccounts').value,remember:el('planRemember').checked},'');
     if(rev!==planRevision){tab?.close();return;}
     if(tab){
       tab.opener=null;
       tab.location.replace(info.url);
-      show('planCancel',true);show('planLogin',false);show('planChoice',false);
+      show('planCancel',true);show('planRememberOption',false);show('planLogin',false);show('planChoice',false);
       put('planStatus','Завершите вход во вкладке ChatGPT.');
     }else renderPlan(info);
     if(tab||info.pending)planTimer=setTimeout(()=>planAction(),1200);
@@ -560,7 +565,7 @@ async function planAction(action='status',tab=null){
     put('planStatus',e.message);
     if(action==='status'&&!el('planCancel').hidden)planTimer=setTimeout(()=>planAction(),1800);
   }finally{
-    if(rev===planRevision)for(const id of ['planLogin','planCancel','planLogout'])el(id).disabled=asking;
+    if(rev===planRevision)for(const id of ['planLogin','planCancel','planLogout','planToggle'])el(id).disabled=asking;
   }
 }
 el('planLogin').onclick=()=>{
@@ -573,6 +578,7 @@ window.addEventListener('focus',()=>{
   if(state?.sberbox&&usingPlan()&&!asking&&!plan.active&&!plan.pending&&!el('planLogin').disabled)planAction();
 });
 el('planCancel').onclick=()=>planAction('cancel');
+el('planToggle').onclick=()=>planAction(plan.saved?'forget':'remember');
 el('planLogout').onclick=()=>{
   el('question').value=el('phrase').value='';
   put('askStatus','');
@@ -602,7 +608,7 @@ el('ask').onclick=async()=>{
   const data=usingPlan()?{provider:'chatgpt',question,model:el('planModel').value,generation:plan.generation}:
     {provider:el('provider').value,question,key:el('apiKey').value.trim(),model:el('model').value.trim()};
   el('apiKey').value='';
-  const controls=['provider','phrase','planModel','planLogout','autoSpeak','question'];
+  const controls=['provider','phrase','planModel','planLogout','planToggle','autoSpeak','question'];
   asking=true;
   for(const id of controls)el(id).disabled=true;
   voiceControls();

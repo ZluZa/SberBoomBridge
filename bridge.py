@@ -101,7 +101,7 @@ class Bridge:
         self.air_volume = AirPlayVolume(inputs_path.with_name('volume-restore.json') if inputs_path else None)
         self.senders = {}
         self.ask_lock = asyncio.Lock()
-        self.chatgpt = ChatGPTPlan(LOCAL / 'chatgpt-clients.json', login_host)
+        self.chatgpt = ChatGPTPlan(LOCAL / 'chatgpt-clients.json', login_host, vault=vault)
         self.speech_session = uuid.uuid4().hex
 
     @staticmethod
@@ -567,9 +567,11 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                 if action == 'begin':
                     if sberbox and request.secure:
                         raise web.HTTPBadRequest(text='Откройте локальную панель SberBox через ADB на Mac для входа в ChatGPT.')
-                    return web.json_response({'url': plan.begin(data.get('client', ''))})
+                    return web.json_response({'url': plan.begin(data.get('client', ''), remember=data.get('remember') is True)})
                 if action == 'logout':
                     await plan.logout()
+                elif action in ('remember', 'forget'):
+                    await plan.remember(action == 'remember')
                 elif action == 'cancel':
                     plan.pending = None
                 elif action != 'status':
@@ -588,7 +590,8 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         async with plan.lock:
             try:
                 await plan.finish(request.query)
-                message = 'ChatGPT подключён. Закройте вкладку и вернитесь в SberBoom Bridge.'
+                message = ('ChatGPT подключён. ' + (plan.notice or ('Вход сохранён на SberBox.' if plan.saved else ''))
+                           + ' Закройте вкладку и вернитесь в SberBoom Bridge.')
             except Exception as exc:
                 message = safe_message(exc)
                 if plan.pending is None:
@@ -796,6 +799,7 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         return await state(request)
 
     async def start(app):
+        await plan.restore()
         await bridge.scan()
         bridge.monitor = asyncio.create_task(bridge.watch())
 

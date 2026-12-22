@@ -114,16 +114,18 @@
 <div id="chatgpt" hidden>
 <div id="planConnect">
 <label id="planChoice" hidden>Аккаунт ChatGPT<select id="planAccounts"></select></label>
+<label class="check" id="planRememberOption" hidden><input id="planRemember" type="checkbox" autocomplete="off" checked>Запомнить вход на SberBox</label>
 <div class="row"><button id="planLogin">Продолжить с ChatGPT</button><button id="planCancel" hidden>Отменить вход</button></div>
 <div id="planOnMac" hidden>
 <p>Для входа откройте на Mac с подключённым ADB <a href="http://127.0.0.1:15183/#voice" target="_blank" rel="noopener noreferrer">локальную панель SberBox</a>. Выберите «ChatGPT · подписка» и войдите в аккаунт. Затем вернитесь сюда и обновите статус.</p>
 <button id="planReload">Обновить статус входа</button>
-<small class="note">После входа Mac можно отключить. Сеанс действует до выхода или перезапуска Bridge.</small>
+<small class="note">После входа Mac можно отключить. Статус сохранения появится под именем аккаунта.</small>
 </div>
-<small class="note" id="planHint">В браузере разрешите использование подписки. Вход действует до перезапуска Bridge. В России ChatGPT официально недоступен.</small>
+<small class="note" id="planHint">В браузере разрешите использование подписки. В России ChatGPT официально недоступен.</small>
 </div>
 <div id="planReady" hidden>
 <div class="row split"><strong id="planAccount"></strong><button id="planLogout">Выйти из ChatGPT</button></div>
+<div class="row split" id="planStorage" hidden><small id="planSaved"></small><button id="planToggle"></button></div>
 <label>Модель<select id="planModel"></select></label>
 <small>Каждый вопрос отправляется отдельно и расходует лимит подписки. История и память ChatGPT не подключены.</small>
 </div>

@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from bridge import Bridge, application, HOST, URL
 from chatgpt_plan import ChatGPTPlan, API, DIRECT, ISSUER, AnswerError, read_answer
 from speakers import Speaker
+from android.vault import Vault
 
 
 class PlanTests(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +132,97 @@ class PlanTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(AnswerError):
                 await read_answer(httpx.Response(200,text='data: {"type":"response.output_text.delta","delta":"X"}\n\n'+ending))
 
+    async def saved_login(self, remember=True):
+        self.vault = Vault(Path(self.home)/'vault')
+        self.plan.vault = self.vault
+        await self.vault.item('save', 'sber-id', b'separate')
+        await self.plan.finish(self.prepare(self.plan.begin('', remember=remember)))
+
+    async def reboot(self):
+        plan = ChatGPTPlan(self.path, HOST, httpx.MockTransport(self.handle),
+                           vault=Vault(self.vault.root))
+        await plan.restore()
+        self.plan = plan
+        return plan.info()
+
+    async def test_box_restore_and_rotation(self):
+        await self.saved_login()
+        old = self.plan.info()
+        self.assertTrue(old['saved'])
+        raw = self.vault.path('chatgpt').read_bytes()
+        for value in (b'fake-refresh', b'fake-access', b'fake-identity'):
+            self.assertNotIn(value, raw + self.path.read_bytes() + json.dumps(old).encode())
+        data = await self.reboot()
+        self.assertTrue(data['saved'])
+        self.assertNotEqual(data['generation'], old['generation'])
+        with self.assertRaises(AnswerError):
+            await self.plan.ask('Проверка', 'fake', old['generation'])
+        self.assertEqual(await self.plan.ask('Проверка', 'fake', data['generation']), 'Тест')
+        self.assertFalse(self.refreshed)
+        with patch('chatgpt_plan.time.time', return_value=time.time()+8000):
+            data = await self.reboot()
+        self.assertTrue(data['active'])
+        self.assertFalse(self.refreshed)
+        await self.plan.ask('Проверка', 'fake', data['generation'])
+        self.assertTrue(self.refreshed)
+        data = await self.reboot()
+        self.assertNotIn('rotated', str(data))
+        self.assertEqual(self.plan.session.refresh, 'rotated')
+        await self.plan.logout()
+        self.assertTrue(self.revoked)
+        self.assertFalse((await self.reboot())['active'])
+        self.assertEqual(await self.vault.item('load', 'sber-id'), b'separate')
+
+    async def test_box_memory_only_and_disable(self):
+        await self.saved_login(False)
+        self.assertFalse(self.vault.has('chatgpt'))
+        await self.plan.remember(True)
+        self.assertTrue((await self.reboot())['saved'])
+        await self.plan.remember(False)
+        self.assertTrue(self.plan.info()['active'])
+        self.plan.session.expires = 0
+        await self.plan.ask('Проверка', 'fake', self.plan.info()['generation'])
+        self.assertFalse(self.vault.has('chatgpt'))
+        self.assertFalse((await self.reboot())['active'])
+
+    async def test_box_offline_and_revoked(self):
+        await self.saved_login()
+        for status, error in [(503,'unavailable'),(400,'temporarily_unavailable'),
+                              (401,'server_error'),(400,'invalid_grant')]:
+            data = await self.reboot()
+            self.plan.session.expires = 0
+            self.plan.transport = httpx.MockTransport(lambda req: httpx.Response(status,json={'error':error}))
+            with self.assertRaises(AnswerError):
+                await self.plan.ask('Проверка', 'fake', data['generation'])
+            self.assertEqual(self.vault.has('chatgpt'), error != 'invalid_grant')
+        self.assertFalse((await self.reboot())['active'])
+
+    async def test_box_unreadable_or_wrong_account(self):
+        await self.saved_login()
+        reg = json.loads(self.path.read_text())
+        reg['clients'][self.issued] = 'changed'
+        self.path.write_text(json.dumps(reg))
+        self.assertFalse((await self.reboot())['active'])
+        self.vault.path('chatgpt').write_bytes(b'broken')
+        data = await self.reboot()
+        self.assertFalse(data['active'])
+        self.assertTrue(data['notice'])
+        self.assertEqual(await self.vault.item('load','sber-id'), b'separate')
+        from lan_remote import RemoteError
+        with self.assertRaises(RemoteError):
+            await self.vault.pairing('delete','chatgpt')
+        self.assertTrue(self.vault.has('chatgpt'))
+
+    async def test_box_write_failure(self):
+        await self.saved_login()
+        self.plan.session.expires = 0
+        with patch.object(self.vault, 'write', side_effect=OSError('private')):
+            await self.plan.ask('Проверка', 'fake', self.plan.info()['generation'])
+        self.assertFalse(self.plan.info()['saved'])
+        self.assertNotIn('private', self.plan.info()['notice'])
+        self.assertTrue(self.plan.info()['notice'])
+        self.assertFalse((await self.reboot())['active'])
+
     async def test_panel_roundtrip(self):
         b = Bridge()
         b.chatgpt = self.plan
@@ -166,7 +258,8 @@ class PlanTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sberbox_authenticated_callback(self):
         from sberbox import HOST as box_host, make_app
-        b=Bridge(login_host=box_host)
+        vault=Vault(Path(self.home)/'vault')
+        b=Bridge(login_host=box_host, vault=vault)
         b.chatgpt.transport=self.plan.transport
         b.chatgpt.path=self.path
         self.plan=b.chatgpt
@@ -177,7 +270,7 @@ class PlanTests(unittest.IsolatedAsyncioTestCase):
             async with TestClient(TestServer(app)) as c:
                 self.assertEqual((await c.post('/chatgpt',headers={'Host':box_host})).status,401)
                 self.assertEqual((await c.get('/auth/callback',headers={'Host':box_host})).status,401)
-                result=await c.post('/chatgpt',headers=h,json={'action':'begin'})
+                result=await c.post('/chatgpt',headers=h,json={'action':'begin','remember':True})
                 callback=self.prepare((await result.json())['url'])
                 self.assertEqual(self.params['redirect_uri'],['http://127.0.0.1:15183/auth/callback'])
                 r=await c.get('/auth/callback',headers=h,params=callback)
@@ -190,3 +283,14 @@ class PlanTests(unittest.IsolatedAsyncioTestCase):
                                     model='fake',generation=info['generation']))
                 self.assertEqual((await answer.json())['answer'],'Тест')
                 self.assertNotIn('fake-access',str(info)+str(state))
+                self.assertTrue(info['saved'] and info['storage'])
+            fresh=Bridge(login_host=box_host, vault=Vault(vault.root))
+            fresh.chatgpt.path=self.path
+            app=make_app(hashlib.sha256(b'demo').hexdigest(),bridge=fresh)
+            async with TestClient(TestServer(app)) as c:
+                for action, saved in [('status',True), ('forget',False), ('remember',True)]:
+                    result=await c.post('/chatgpt',headers=h,json={'action':action})
+                    data=await result.json()
+                    self.assertEqual(data['active'], self.issued)
+                    self.assertEqual(data['saved'], saved)
+                    self.assertNotEqual(data['generation'], info['generation'])
