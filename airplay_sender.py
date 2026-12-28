@@ -13,6 +13,7 @@ class AirPlaySender:
         self.socket, self.child = socket.socketpair(type=socket.SOCK_DGRAM)
         self.socket.setblocking(False)
         self.lock = asyncio.Lock()
+        self.sending = False
         self.session = self.seq = 0
         self.id = ''
 
@@ -42,15 +43,21 @@ class AirPlaySender:
             await asyncio.sleep(.8)
 
     async def send(self, action, sender_id):
-        if not isinstance(action,str) or action not in _COMMANDS or self.lock.locked():
+        if not isinstance(action,str) or action not in _COMMANDS or self.sending:
             return False
-        async with self.lock:
-            if not self.session or sender_id != self.id:
-                return False
-            try:
-                return await self.exchange(_COMMANDS[action],self.session) == self.session
-            except OSError:
-                return False
+        # A monitor poll may be in flight on slower devices. Wait for its reply,
+        # recheck the session, and never enqueue a second playback command.
+        self.sending = True
+        try:
+            async with self.lock:
+                if not self.session or sender_id != self.id:
+                    return False
+                try:
+                    return await self.exchange(_COMMANDS[action],self.session) == self.session
+                except OSError:
+                    return False
+        finally:
+            self.sending = False
 
     @contextlib.asynccontextmanager
     async def monitor(self):

@@ -118,6 +118,26 @@ class VolumeTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SenderTest(unittest.IsolatedAsyncioTestCase):
+    async def test_command_during_poll(self):
+        control = AirPlaySender()
+        self.addCleanup(control.socket.close)
+        self.addCleanup(control.child.close)
+        control.session, control.id = 42, 'first'
+        with patch.object(control, 'exchange', return_value=42) as send:
+            async with control.lock:
+                pending = asyncio.create_task(control.send('next','first'))
+                await asyncio.sleep(0)
+                self.assertFalse(pending.done())
+                self.assertFalse(await control.send('next','first'))
+            self.assertTrue(await pending)
+            send.assert_awaited_once_with(4,42)
+            async with control.lock:
+                pending = asyncio.create_task(control.send('next','first'))
+                await asyncio.sleep(0)
+                control.session, control.id = 43, 'new'
+            self.assertFalse(await pending)
+            self.assertEqual(send.await_count, 1)
+
     async def test_room_and_sender_bound_commands(self):
         control=AirPlaySender()
         self.addCleanup(control.socket.close)

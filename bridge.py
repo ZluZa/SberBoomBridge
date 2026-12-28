@@ -657,7 +657,7 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                 raise web.HTTPBadRequest(text='Комната больше не доступна.')
             if sberbox:
                 if data.get('action') == 'airCommand':
-                    raise web.HTTPBadRequest(text='AirPlay недоступен на SberBox.')
+                    raise web.HTTPBadRequest(text='Управляйте треками AirPlay 1 на отправителе.')
                 if not bridge.vault:
                     if data.get('action') in ('save', 'restore'):
                         raise web.HTTPBadRequest(text='Сохранение отключено.')
