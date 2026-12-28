@@ -88,6 +88,29 @@ class BoxFeatures(unittest.IsolatedAsyncioTestCase):
         finally:
             os.close(fd)
 
+    async def test_auto_air(self):
+        from android.box_audio import AutoAir
+        path = self.home/'box-auto'
+        auto = AutoAir(self.b,path)
+        with patch.object(AutoAir,'listen',new_callable=AsyncMock) as listen:
+            auto.start()
+            self.assertIsNone(auto.task)
+            await auto.configure(self.key, True)
+            await auto.task
+            self.assertEqual(listen.await_count, 1)
+            await auto.close()
+            auto.start()
+            await auto.task
+            self.assertEqual(auto.key,self.key)
+            self.assertEqual(listen.await_count, 2)
+            await auto.configure(self.key,False)
+            self.assertFalse(path.exists())
+            self.assertIsNone(auto.task)
+
+    async def test_auto_air_consent(self):
+        r=await self.client.post('/do/boxAuto',headers=self.headers,json={'enabled':True})
+        self.assertEqual(r.status,428)
+
     def test_raop(self):
         info=record('192.168.3.184','001122334455@Bridge','_raop._tcp','7125','pw=false')
         self.assertEqual(info.port,7125)

@@ -41,7 +41,7 @@ function navigate(){
 window.onhashchange=()=>{speechRevision++;navigate();};
 navigate();
 const presets={'Ровный':[0,0,0,0,0,0,0],'Бас':[6,4,1,0,0,0,0],'Речь':[-5,-3,0,2,4,2,0],'Ночь':[-5,-3,-1,1,2,0,-3]};
-const sources={boxSpotify:'Spotify Connect',boxFile:'Аудиофайл',boxTest:'Две тихие ноты',boxAir:'AirPlay 1',air2:'AirPlay 2',air1:'AirPlay 1',spotify:'Spotify Connect',file:'Аудиофайл',test:'Тихий сигнал',speak:'Озвучка',tvtest:'Тест ТВ',hybrid1:'Авто · AirPlay 1',hybrid2:'Авто · AirPlay 2'};
+const sources={boxAuto:'Автоприём AirPlay 1',boxSpotify:'Spotify Connect',boxFile:'Аудиофайл',boxTest:'Две тихие ноты',boxAir:'AirPlay 1',air2:'AirPlay 2',air1:'AirPlay 1',spotify:'Spotify Connect',file:'Аудиофайл',test:'Тихий сигнал',speak:'Озвучка',tvtest:'Тест ТВ',hybrid1:'Авто · AirPlay 1',hybrid2:'Авто · AirPlay 2'};
 let state, selected='', online=false, pending=false, revision=0, polling=false, errorTimer, queued=null;
 let edited=false, saving=false, previousList, dialogKey;
 const time = t=>t?new Date(t*1000).toLocaleTimeString('ru-RU'):'—';
@@ -435,10 +435,19 @@ function render(s){
     el('bridgeLevels').querySelector('.level').hidden=!output;
     show('volume',output);
     show('outputQuality',false);
-    show('boxControls',output);
     el('boxPick').disabled=s.busy||!d;
     document.querySelector('[data-act="boxSpotify"]').hidden=!s.boxAudio?.spotify;
-    document.querySelector('[data-act="boxAir"]').hidden=!s.boxAudio?.air1;
+    const air=s.boxAudio?.auto, profile=s.devices[air];
+    show('boxAirRow',s.boxAudio?.air1||air);
+    show('boxControls',output||air);
+    const airButton=document.querySelector('[data-act="boxAir"]');
+    airButton.disabled=!!air||!output||s.busy||!d;
+    airButton.classList.toggle('waiting',!!air);
+    const sw=el('boxAuto');
+    sw.checked=!!air;
+    sw.disabled=pending||(!air&&(!output||s.busy||!d));
+    put('boxAirInfo',air?[s.boxAudio.note,profile?nameOf(profile):'Сохранённый профиль'].filter(Boolean).join(' · '):'Имя приёмника · SberBox Bridge');
+    if(s.boxPlaying)put('counter',(s.frames/50).toFixed(1)+' с · '+s.frames+' кадров');
     put('boxRoute',!output?'Плеер SberBox не запущен. Для управления колонкой откройте «Пульт».':
       'Звук пойдёт на текущий аудиовыход приставки. '+(d?'Профиль «'+nameOf(d)+'» задаёт только громкость Bridge и эквалайзер.':'Выберите профиль комнаты.'));
     if(output)put('eqNote','Для файлов и приёмников на выходе SberBox. Настройки сохраняются в выбранной комнате. Пульт и озвучка используют громкость самой колонки.');
@@ -481,6 +490,15 @@ async function run(action,data,key=selected,tab=null){
 }
 function start(action,data){
   put('warning','Звук ТВ может пропасть до перезапуска колонки. Сначала убавьте громкость.');
+  if(action==='boxAuto'){
+    const d=state.devices[selected];
+    if(!d)return;
+    put('route','AirPlay 1 · профиль «'+nameOf(d)+'». Приёмник будет доступен без пароля всем в домашней сети, в том числе после перезапуска.');
+    put('warning','Звук пойдёт на текущий аудиовыход SberBox. Включайте только в доверенной сети.');
+    queued={action,data};
+    put('start','Включить автоприём');
+    return modal('confirm','Принимать AirPlay автоматически?');
+  }
   if(state?.sberbox&&['boxTest','boxFile','boxAir','boxSpotify'].includes(action)){
     put('warning','Сначала убавьте громкость на приставке и телевизоре.');
     if(!state.devices[selected])return error('Выберите профиль комнаты.');
@@ -525,6 +543,12 @@ el('login').onclick=()=>{const url=el('link').value.trim();el('link').value='';i
 for(const [id,action] of Object.entries({saveLogin:'remember',forgetLogin:'forgetLogin',removeLogin:'forgetLogin',retryLogin:'restoreLogin'})){
   el(id).onclick=()=>{close();run(action);};
 }
+el('boxAuto').onchange=async e=>{
+  const active=state.boxAudio.auto;
+  e.target.checked=!!active;
+  if(active)await run('boxAuto',{enabled:false,confirmed:true},active);
+  else start('boxAuto',{enabled:true,confirmed:true});
+};
 el('boxPick').onclick=()=>el('file').click();
 el('pick').onclick=()=>state.signed?el('file').click():modal('auth','Вход в Сбер ID');
 el('file').onchange=()=>{

@@ -503,6 +503,7 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         from android.voice import VoicePanel
         from android import box_audio
         voice = VoicePanel(bridge)
+        auto_air = box_audio.AutoAir(bridge)
 
     def restarting():
         return restart_event is not None and restart_event.is_set()
@@ -540,7 +541,8 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                       speechSession=bridge.speech_session)
         if sberbox:
             result.update(boxPlaying=bool(result['active'] and bridge.action.startswith('box')),
-                          boxAudio=box_audio.support(), voiceTrial=voice.status(),
+                          boxAudio=dict(box_audio.support(), auto=auto_air.key, note=auto_air.note),
+                          voiceTrial=voice.status(),
                           boxStorage=bool(bridge.vault), tvConfigured=False,
                           airVolumeSupported=False, spotify=False)
         return result
@@ -731,12 +733,30 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                         raise web.HTTPBadRequest(text='Проверьте адрес и порт MQTT.')
                 elif which == 'unmqtt':
                     await bridge.ha.stop()
+                elif sberbox and which == 'boxAuto':
+                    key = request.headers.get('X-Speaker')
+                    data = await payload(request)
+                    enable = data.get('enabled')
+                    if (type(enable) is not bool or data.get('confirmed') is not True
+                            or request.headers.get('X-Direct-Audio') != 'once'):
+                        raise web.HTTPPreconditionRequired(text='Подтвердите автоприём AirPlay.')
+                    if enable:
+                        caps = box_audio.support()
+                        if key not in bridge.speakers or not caps['output'] or not caps['air1']:
+                            raise web.HTTPBadRequest(text='Профиль или приёмник недоступен.')
+                        if bridge.task and not bridge.task.done():
+                            raise web.HTTPConflict()
+                    elif key != auto_air.key:
+                        raise web.HTTPConflict()
+                    await auto_air.configure(key, enable)
                 elif bridge.task and not bridge.task.done():
                     raise web.HTTPConflict()
                 elif sberbox and which in ('boxAir','boxSpotify','boxFile','boxTest'):
                     if request.headers.get('X-Direct-Audio') != 'once':
                         raise web.HTTPPreconditionRequired(text='Подтвердите аудиовыход SberBox.')
                     caps = box_audio.support()
+                    if which=='boxAir' and auto_air.key:
+                        raise web.HTTPConflict()
                     if (not caps['output'] or (which=='boxAir' and not caps['air1'])
                             or (which=='boxSpotify' and not caps['spotify'])):
                         raise web.HTTPBadRequest(text='Плеер или приёмник SberBox недоступен.')
@@ -841,6 +861,8 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         return await state(request)
 
     async def start(app):
+        if sberbox:
+            auto_air.start()
         await plan.restore()
         await bridge.scan()
         bridge.monitor = asyncio.create_task(bridge.watch())
@@ -850,6 +872,7 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         await asyncio.gather(bridge.monitor, return_exceptions=True)
         if voice:
             await voice.close()
+            await auto_air.close()
         await bridge.close()
 
     if voice:

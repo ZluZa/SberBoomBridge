@@ -29,10 +29,13 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
     with Zeroconf(interfaces=[ip], ip_version=IPVersion.V4Only) as zc:
         zc.register_service(info)
+        ready = Path(os.environ['BRIDGE_RAOP_READY'])
         try:
+            ready.touch(mode=0o600)
             while not stop.wait(1) and os.getppid() == parent and parent != 1:
                 pass
         finally:
+            ready.unlink(missing_ok=True)
             zc.unregister_service(info)
 
 
