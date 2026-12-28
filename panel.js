@@ -434,7 +434,14 @@ function render(s){
     const output=!!s.boxAudio?.output;
     el('bridgeLevels').querySelector('.level').hidden=!output;
     show('volume',output);
-    show('outputQuality',false);
+    show('outputQuality',!!(d && output && s.boxAudio?.air1));
+    show('outputRates',false);
+    show('outputNote',false);
+    put('airFormat','AirPlay 1 · PCM · 44,1 кГц');
+    if(d){
+      const offset={stable:'Без коррекции',fast:'На 100 мс раньше',minimum:'На 250 мс раньше'};
+      put('latencyNote',offset[d.airLatency]+'. Применится при следующем запуске приёмника. Если включено «Авто», выключите и включите его снова. При обрывах вернитесь к стабильному режиму.');
+    }
     el('boxPick').disabled=s.busy||!d;
     document.querySelector('[data-act="boxSpotify"]').hidden=!s.boxAudio?.spotify;
     const air=s.boxAudio?.auto, profile=s.devices[air];
@@ -449,7 +456,7 @@ function render(s){
     put('boxAirInfo',air?[s.boxAudio.note,profile?nameOf(profile):'Сохранённый профиль'].filter(Boolean).join(' · '):'Имя приёмника · SberBox Bridge');
     if(s.boxPlaying)put('counter',(s.frames/50).toFixed(1)+' с · '+s.frames+' кадров');
     put('boxRoute',!output?'Плеер SberBox не запущен. Для управления колонкой откройте «Пульт».':
-      'Звук пойдёт на текущий аудиовыход приставки. '+(d?'Профиль «'+nameOf(d)+'» задаёт только громкость Bridge и эквалайзер.':'Выберите профиль комнаты.'));
+      'Звук пойдёт на текущий аудиовыход приставки. '+(d?'Профиль «'+nameOf(d)+'» задаёт громкость Bridge, эквалайзер и задержку AirPlay.':'Выберите профиль комнаты.'));
     if(output)put('eqNote','Для файлов и приёмников на выходе SberBox. Настройки сохраняются в выбранной комнате. Пульт и озвучка используют громкость самой колонки.');
   }
   el('account').disabled=s.busy&&!s.signed;

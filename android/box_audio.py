@@ -9,7 +9,8 @@ import secrets
 from pathlib import Path
 import tempfile
 
-from receiver import LOCAL, child, pcm_blocks, spotify, spotify_binary, SpotifyKeyError
+from android import connect
+from receiver import LOCAL, child, pcm_blocks, SpotifyKeyError
 from sound import MusicFile, Equalizer
 from tv_audio import notes
 
@@ -17,10 +18,12 @@ PIPE = LOCAL/'output.pcm'
 AIR = LOCAL/'airplay1'
 PUBLISHER = LOCAL.parent/'android'/'avahi-publish-service'
 PORT = 7125
+# Compensation applied to sender timing, not a target end-to-end delay.
+AIR_OFFSETS = {'stable': 0.0, 'fast': -0.10, 'minimum': -0.25}
 
 
 def support():
-    return dict(output=PIPE.is_fifo(), spotify=bool(spotify_binary()), air1=AIR.is_file() and os.access(AIR, os.X_OK)
+    return dict(output=PIPE.is_fifo(), spotify=connect.installed(), air1=AIR.is_file() and os.access(AIR, os.X_OK)
                 and os.access(PUBLISHER, os.X_OK) and (LOCAL/'lan.conf').is_file())
 
 
@@ -62,7 +65,7 @@ async def play(blocks, progress, pipe=PIPE):
 
 
 @contextlib.asynccontextmanager
-async def airplay():
+async def airplay(latency):
     # Keep the publisher scoped to this child, without changing Bridge's PATH.
     env = dict(os.environ, PATH=str(PUBLISHER.parent)+os.pathsep+os.environ['PATH'])
     with tempfile.NamedTemporaryFile('w', dir=LOCAL) as cfg:
@@ -78,6 +81,7 @@ async def airplay():
             raise ValueError('Receiver ID')
         cfg.write('general = { name = "SberBox Bridge"; port = 7125; '
                   f'airplay_device_id = 0x{value}L; '
+                  f'audio_backend_latency_offset_in_seconds = {AIR_OFFSETS[latency]:.3f}; '
                   'mdns_backend = "external-avahi"; output_backend = "stdout"; volume_max_db = -9.0; };')
         cfg.flush()
         async with contextlib.AsyncExitStack() as stack:
@@ -107,9 +111,8 @@ async def run(bridge, action, room, data):
     try:
         if action in ('boxAir','boxSpotify'):
             air = action == 'boxAir'
-            receiver = airplay() if air else spotify(name='SberBox Bridge')
-            async with receiver as stream:
-                reader = stream if air else stream[0]
+            receiver = airplay(room.air_latency) if air else connect.connect()
+            async with receiver as reader:
                 while True:
                     source = 'AirPlay' if air else 'Spotify'
                     bridge.status = f'В {source} выберите SberBox Bridge.'
@@ -171,7 +174,7 @@ class AutoAir:
                 caps = support()
                 if not caps['output'] or not caps['air1']:
                     raise RuntimeError()
-                async with airplay() as reader:
+                async with airplay(b.room(self.key).air_latency) as reader:
                     while True:
                         self.note = 'Готов · SberBox Bridge'
                         async with contextlib.aclosing(pcm_blocks(reader, 1)) as blocks:
@@ -197,6 +200,10 @@ class AutoAir:
                                 b.status = 'Передача AirPlay завершена.'
                             except asyncio.CancelledError:
                                 if asyncio.current_task().cancelling():
+                                    if b.task is job:
+                                        b.status = 'Автоприём AirPlay выключен.'
+                                        b.frames = 0
+                                        b.active = b.action = ''
                                     raise
                                 break
             except Exception:

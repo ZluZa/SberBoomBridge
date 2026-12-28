@@ -200,14 +200,15 @@ async def watch_spotify(proc):
 
 
 @contextlib.asynccontextmanager
-async def spotify(*, name=NAME):
+async def spotify(*, name=NAME, env=None, port=None):
     binary = spotify_binary()
     if not binary:
         raise FileNotFoundError('librespot')
-    async with child(binary, '--name', receiver_name(name), '--backend', 'pipe', '--format', 'S16',
+    discovery = ('--zeroconf-port',str(port)) if port is not None else ()
+    async with child(binary, *discovery, '--name', receiver_name(name), '--backend', 'pipe', '--format', 'S16',
                      '--initial-volume', '35', '--disable-audio-cache',
                      '--disable-credential-cache', '--bitrate', '160',
-                     stderr=asyncio.subprocess.PIPE) as proc:
+                     env=env, stderr=asyncio.subprocess.PIPE) as proc:
         monitor = asyncio.create_task(watch_spotify(proc))
         try:
             # librespot pipe and AirPlay 1 both deliver S16 stereo at 44100 Hz.

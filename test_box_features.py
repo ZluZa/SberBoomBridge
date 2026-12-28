@@ -111,6 +111,46 @@ class BoxFeatures(unittest.IsolatedAsyncioTestCase):
         r=await self.client.post('/do/boxAuto',headers=self.headers,json={'enabled':True})
         self.assertEqual(r.status,428)
 
+    async def test_air_timing(self):
+        import contextlib
+        from android import box_audio
+        @contextlib.asynccontextmanager
+        async def capture(path, *args, **kwargs):
+            self.config = Path(args[1]).read_text()
+            raise RuntimeError('test')
+            yield
+        with patch.object(box_audio, 'LOCAL', self.home), patch.object(box_audio, 'child', capture):
+            for mode, value in [('stable','0.000'),('fast','-0.100'),('minimum','-0.250')]:
+                with self.assertRaisesRegex(RuntimeError,'test'):
+                    async with box_audio.airplay(mode):
+                        self.fail()
+                self.assertIn('audio_backend_latency_offset_in_seconds = '+value+';', self.config)
+            with self.assertRaises(KeyError):
+                async with box_audio.airplay('unsupported'):
+                    self.fail()
+
+    async def test_spotify_discovery(self):
+        from android import connect
+        info = connect.record('192.168.3.184')
+        self.assertEqual(info.port,7126)
+        self.assertEqual(info.properties,{b'CPath':b'/', b'VERSION':b'1.0'})
+        self.assertEqual(info.parsed_addresses(),['192.168.3.184'])
+        reader=asyncio.StreamReader()
+        with patch('android.connect.aiohttp.ClientSession') as session:
+            response=session.return_value.__aenter__.return_value
+            from unittest.mock import MagicMock
+            response.get=MagicMock()
+            reply=response.get.return_value.__aenter__.return_value
+            reply.status=200
+            reply.json.return_value=dict(remoteName='other',status=101)
+            with self.assertRaises(RuntimeError):
+                await connect.ready(reader)
+            reply.json.return_value=dict(remoteName=connect.NAME,status=101)
+            await connect.ready(reader)
+            reader.feed_eof()
+            with self.assertRaises(RuntimeError):
+                await connect.ready(reader)
+
     def test_raop(self):
         info=record('192.168.3.184','001122334455@Bridge','_raop._tcp','7125','pw=false')
         self.assertEqual(info.port,7125)
