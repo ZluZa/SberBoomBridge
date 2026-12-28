@@ -20,10 +20,10 @@ AIRPLAY_FRAME_MS = {64:20, 128:10, 256:5}
 
 
 @contextlib.asynccontextmanager
-async def child(path, *args, stderr=asyncio.subprocess.DEVNULL, stdin=None):
+async def child(path, *args, stderr=asyncio.subprocess.DEVNULL, stdin=None, env=None):
     p = await asyncio.create_subprocess_exec(str(path), *args, stdout=asyncio.subprocess.PIPE,
                                               stderr=stderr, stdin=stdin,
-                                              start_new_session=True)
+                                              start_new_session=True, env=env)
     try:
         await asyncio.sleep(.45)
         if p.returncode is not None:

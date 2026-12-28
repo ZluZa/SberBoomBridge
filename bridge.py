@@ -118,6 +118,9 @@ class Bridge:
         room.label, room.mix = new.label, new.mix
         room.air_bitrate = new.air_bitrate
         room.air_latency = new.air_latency
+        room.auto_remote = new.auto_remote
+        if data.get('autoRemote') is True and self.vault:
+            self.remotes.paused.discard(key)
 
     def merge(self):
         current = {**self.account, **self.found}
@@ -161,7 +164,7 @@ class Bridge:
             self.task = asyncio.create_task(self.restore_login())
         for key, speaker in self.found.items():
             if (speaker not in self.cached and key not in self.remotes.paused
-                    and self.vault.has(key) and not self.remotes.running(key)):
+                    and self.room(key).auto_remote and self.vault.has(key) and not self.remotes.running(key)):
                 self.remotes.resume(key, speaker)
 
     async def watch(self):
@@ -177,7 +180,7 @@ class Bridge:
         result = {}
         busy = self.task and not self.task.done()
         for key, speaker in self.speakers.items():
-            active = busy and key == self.active
+            active = busy and key == self.active and not self.action.startswith('box')
             streaming = active and self.frames > 0
             seen = key in self.found and self.found[key] not in self.cached
             result[key] = dict(name=speaker.name, firmware=speaker.firmware,
@@ -495,12 +498,17 @@ class Bridge:
 def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_host=None):
     instance = uuid.uuid4().hex
     plan = bridge.chatgpt
+    voice = None
+    if sberbox:
+        from android.voice import VoicePanel
+        from android import box_audio
+        voice = VoicePanel(bridge)
 
     def restarting():
         return restart_event is not None and restart_event.is_set()
 
     def can_restart():
-        return (restart_event is not None and not restarting()
+        return (restart_event is not None and not restarting() and not (voice and voice.running)
                 and not bridge.lock.locked() and not bridge.ask_lock.locked() and not plan.lock.locked()
                 and (bridge.task is None or bridge.task.done())
                 and not any(r.phase in ('connecting', 'pairing', 'reading')
@@ -531,7 +539,10 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         result = dict(bridge.state(), instance=instance, canRestart=can_restart(), sberbox=sberbox,
                       speechSession=bridge.speech_session)
         if sberbox:
-            result.update(boxStorage=bool(bridge.vault), tvConfigured=False, airVolumeSupported=False, spotify=False)
+            result.update(boxPlaying=bool(result['active'] and bridge.action.startswith('box')),
+                          boxAudio=box_audio.support(), voiceTrial=voice.status(),
+                          boxStorage=bool(bridge.vault), tvConfigured=False,
+                          airVolumeSupported=False, spotify=False)
         return result
 
     async def state(request):
@@ -557,6 +568,12 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
         restart_event.set()
         return web.json_response({'restarting': True}, status=202)
 
+    async def trial(request):
+        data = await payload(request)
+        if restarting():
+            raise web.HTTPConflict()
+        return await voice.handle(data, request.headers.get('X-Speaker'))
+
     async def chatgpt(request):
         data = await payload(request)
         action = data.get('action')
@@ -569,6 +586,8 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                         raise web.HTTPBadRequest(text='Откройте локальную панель SberBox через ADB на Mac для входа в ChatGPT.')
                     return web.json_response({'url': plan.begin(data.get('client', ''), remember=data.get('remember') is True)})
                 if action == 'logout':
+                    if voice:
+                        await voice.close()
                     await plan.logout()
                 elif action in ('remember', 'forget'):
                     await plan.remember(action == 'remember')
@@ -673,6 +692,8 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                 if which == 'stop':
                     await bridge.stop()
                 elif which == 'logout':
+                    if voice:
+                        await voice.close()
                     if bridge.vault:
                         bridge.remotes.paused.update(bridge.remotes.items)
                     await bridge.close()
@@ -697,7 +718,10 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                     if key not in bridge.speakers:
                         raise web.HTTPBadRequest()
                     try:
-                        bridge.configure(key, await payload(request))
+                        settings = await payload(request)
+                        bridge.configure(key, settings)
+                        if settings.get('autoRemote') is True and bridge.restore_enabled:
+                            asyncio.get_running_loop().call_soon(bridge.resume_saved)
                     except (ValueError, TypeError):
                         raise web.HTTPBadRequest(text='Проверьте параметры комнаты.')
                 elif which == 'mqtt':
@@ -709,6 +733,24 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                     await bridge.ha.stop()
                 elif bridge.task and not bridge.task.done():
                     raise web.HTTPConflict()
+                elif sberbox and which in ('boxAir','boxSpotify','boxFile','boxTest'):
+                    if request.headers.get('X-Direct-Audio') != 'once':
+                        raise web.HTTPPreconditionRequired(text='Подтвердите аудиовыход SberBox.')
+                    caps = box_audio.support()
+                    if (not caps['output'] or (which=='boxAir' and not caps['air1'])
+                            or (which=='boxSpotify' and not caps['spotify'])):
+                        raise web.HTTPBadRequest(text='Плеер или приёмник SberBox недоступен.')
+                    key = request.headers.get('X-Speaker')
+                    if key not in bridge.speakers:
+                        raise web.HTTPBadRequest(text='Выберите профиль комнаты.')
+                    data = None
+                    if which == 'boxFile':
+                        if not 0 < (request.content_length or 0) <= LIMIT:
+                            raise web.HTTPBadRequest(text='Выберите аудиофайл до 32 МБ.')
+                        data = await request.read()
+                    bridge.active, bridge.action, bridge.frames = key, which, 0
+                    bridge.status = 'Запускаю аудиовыход SberBox…'
+                    bridge.task = asyncio.create_task(box_audio.run(bridge, which, bridge.room(key), data))
                 elif which == 'remember' and bridge.backend:
                     await bridge.login_store.save()
                 elif which == 'forgetLogin':
@@ -806,8 +848,12 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
     async def cleanup(app):
         bridge.monitor.cancel()
         await asyncio.gather(bridge.monitor, return_exceptions=True)
+        if voice:
+            await voice.close()
         await bridge.close()
 
+    if voice:
+        app.router.add_post('/voice-trial', trial)
     app.router.add_get('/', asset)
     app.router.add_get('/panel.js', asset)
     app.router.add_get('/panel.css', asset)

@@ -21,7 +21,7 @@ HOST = f'127.0.0.1:{PORT}'
 PASSWORD_HASH = LOCAL / 'panel.sha256'
 # SberCast speech and probe use WSS only. File and music also need UDP 10001.
 ACTIONS = frozenset({'scan', 'discover', 'stop', 'logout', 'begin', 'login', 'address', 'probe',
-                     'mix', 'mqtt', 'unmqtt', 'speak'})
+                     'mix', 'mqtt', 'unmqtt', 'speak', 'boxAir', 'boxSpotify', 'boxFile', 'boxTest'})
 
 
 def authorize(header, digest):

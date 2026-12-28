@@ -1,0 +1,15 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Keep Android AAudio outside PRoot. Only the private app directory contains the pipe.
+set -eu
+umask 077
+root="$PREFIX/var/lib/proot-distro/containers/bridge/rootfs/root/bridge/.local"
+player="$HOME/.bridge/box-player"
+test -x "$player" && test -d "$root" || exit 1
+exec 8>"$HOME/.bridge/audio.lock"
+flock -n 8 || exit 0
+pipe="$root/output.pcm"
+if [[ ! -p "$pipe" ]]; then mkfifo -m 600 "$pipe"; fi
+# Opening stdin blocks before the player starts. No audio device while idle.
+while true; do
+    "$player" < "$pipe" || sleep 1
+done

@@ -26,8 +26,14 @@
 </section>
 <section id="sources" class="page">
 <div id="boxNote" hidden><h2>Звук на SberBox</h2>
-<p>Для управления выберите «Пульт». Озвучка текста доступна после входа в Сбер ID.</p>
-<small>Приём музыки выключен. Android ограничивает синхронизацию AirPlay 2, а системная служба занимает порт SberCast.</small></div>
+<p id="boxRoute">Загрузка аудиовыхода…</p>
+<div id="boxControls" hidden>
+<button class="service" data-act="boxAir" hidden><i data-icon="cast"></i><span>AirPlay 1<small>Имя приёмника · SberBox Bridge</small></span></button>
+<button class="service" data-act="boxSpotify" hidden><i data-icon="spotify"></i><span>Spotify Connect<small>Spotify Premium · SberBox Bridge</small></span></button>
+<button class="service" id="boxPick"><i data-icon="file"></i><span>Аудиофайл<small>MP3, WAV, FLAC, Ogg до 32 МБ</small></span></button>
+<div class="row"><button data-act="boxTest">Две тихие ноты</button><a href="#sound">Эквалайзер</a></div>
+</div>
+<small class="note">AirPlay 2 и прямая передача музыки на SberBoom недоступны на этой прошивке. Пульт и озвучка работают отдельно.</small></div>
 <div id="musicSources">
 <div class="row split"><h2>Источники звука</h2><i data-icon="shield" title="Используйте только в доверенной сети"></i></div>
 <div id="autoNote" class="hint" hidden></div>
@@ -140,6 +146,19 @@
 <small id="speechTarget"></small>
 </div>
 <button id="ask">Получить ответ</button><p id="askStatus" role="status"></p></div>
+<details id="homeTrial" hidden>
+<summary>Домашний мост · голосом через Салют</summary>
+<p>Скажите «Салют, запусти Домашний мост» после сборки закрытого черновика в Studio. Каждый вопрос запускается отдельно.</p>
+<p id="trialState" role="status"></p>
+<div id="trialSetup">
+<small>Три вопроса за 10 минут. Салют распознаёт речь. Посредник localhost.run может прочитать или изменить вопрос. Ответ получат Сбер и выбранная колонка. Возможна пауза звука ТВ.</small>
+<label class="check"><input type="checkbox" id="trialConsent" autocomplete="off">Разрешить временный туннель и озвучку</label>
+<button id="trialStart">Начать проверку</button>
+</div>
+<div class="row"><button id="trialCode" hidden>Получить сценарий для Studio</button><button id="trialStop" class="stop" hidden>Остановить проверку</button></div>
+<div id="trialDraft" hidden><label>Закрытый черновик · src/main.sc<textarea id="trialText" rows="6" readonly autocomplete="off"></textarea></label>
+<small>Скопируйте текст в Studio, сохраните и соберите черновик. Внутри одноразовые ключи. Никому не передавайте их. После проверки верните отключённый сценарий.</small></div>
+</details>
 <label>Текст для колонки<textarea id="phrase" rows="5" maxlength="1000" placeholder="Например, ужин готов"></textarea></label>
 <button data-act="speak" class="primary"><i data-icon="volume"></i>Озвучить</button>
 <small class="note">Текст получит сервис Сбера. Микрофон не используется. Громкость озвучки задаёт сама колонка.</small>

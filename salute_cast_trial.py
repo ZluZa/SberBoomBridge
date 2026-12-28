@@ -119,7 +119,8 @@ class CastTrial:
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task,return_exceptions=True)
-        await self.http.aclose()
+        if self.http is not None:
+            await self.http.aclose()
 
     def app(self):
         app=web.Application(client_max_size=self.max_body)
@@ -132,6 +133,9 @@ class VoiceQuestions(CastTrial):
     """Three separate single-use capabilities for one short private draft test."""
     def __init__(self, path, room, transport=None):
         super().__init__(path, room, transport)
+        self.init_window()
+
+    def init_window(self):
         self.window = secrets.token_hex(12)
         self.tickets = [secrets.token_urlsafe(32) for _ in range(3)]
         self.used = set()
@@ -175,11 +179,13 @@ class VoiceQuestions(CastTrial):
 async def serve_trial(room, free_form=False):
     """Bound the lifetime of the test receiver and its SSH forward."""
 
+    trial = (VoiceQuestions if free_form else CastTrial)('/salute/'+secrets.token_urlsafe(32), room)
+    return await run_trial(trial, free_form)
+
+
+async def run_trial(trial, free_form, publish=None):
     hostfile = LOCAL / 'localhost-run.host'
-    if not hostfile.is_file():
-        raise RuntimeError('Verify the SSH host key for localhost.run first')
-    path = '/salute/'+secrets.token_urlsafe(32)
-    trial = (VoiceQuestions if free_form else CastTrial)(path, room)
+    path, room = trial.path, trial.room
     runner = web.AppRunner(trial.app(), access_log=None)
     await runner.setup()
     tunnel = watcher = None
@@ -189,11 +195,16 @@ async def serve_trial(room, free_form=False):
         while line := await stream.readline():
             match = re.search(rb'https://[a-zA-Z0-9.-]+[.]lhr[.]life\b', line)
             if match:
+                if publish:
+                    publish(trial.scenario(match[0].decode()))
+                    continue
                 if free_form:
                     private_file(SCENARIO,trial.scenario(match[0].decode()))
                 print('HTTPS', time.strftime('%H:%M:%S'), match[0].decode(), flush=True)
 
     try:
+        if not hostfile.is_file():
+            raise RuntimeError('Verify the SSH host key for localhost.run first')
         await trial.prepare()
         await web.TCPSite(runner, '127.0.0.1', PORT).start()
         bound = True
@@ -221,12 +232,20 @@ async def serve_trial(room, free_form=False):
         return False
     finally:
         if tunnel and tunnel.returncode is None:
-            tunnel.terminate()
-            await tunnel.wait()
+            try:
+                tunnel.terminate()
+                await asyncio.wait_for(tunnel.wait(), 3)
+            except TimeoutError:
+                tunnel.kill()
+                await tunnel.wait()
+            except ProcessLookupError:
+                pass
         if watcher:
             await asyncio.gather(watcher, return_exceptions=True)
         await runner.cleanup()
-        if bound and free_form:
+        if publish:
+            publish('')
+        elif bound and free_form:
             SCENARIO.unlink(missing_ok=True)
         elif bound:
             private_file(LOCAL/'salute-path', '/salute/'+secrets.token_urlsafe(32))

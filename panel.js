@@ -41,7 +41,7 @@ function navigate(){
 window.onhashchange=()=>{speechRevision++;navigate();};
 navigate();
 const presets={'Ровный':[0,0,0,0,0,0,0],'Бас':[6,4,1,0,0,0,0],'Речь':[-5,-3,0,2,4,2,0],'Ночь':[-5,-3,-1,1,2,0,-3]};
-const sources={air2:'AirPlay 2',air1:'AirPlay 1',spotify:'Spotify Connect',file:'Аудиофайл',test:'Тихий сигнал',speak:'Озвучка',tvtest:'Тест ТВ',hybrid1:'Авто · AirPlay 1',hybrid2:'Авто · AirPlay 2'};
+const sources={boxSpotify:'Spotify Connect',boxFile:'Аудиофайл',boxTest:'Две тихие ноты',boxAir:'AirPlay 1',air2:'AirPlay 2',air1:'AirPlay 1',spotify:'Spotify Connect',file:'Аудиофайл',test:'Тихий сигнал',speak:'Озвучка',tvtest:'Тест ТВ',hybrid1:'Авто · AirPlay 1',hybrid2:'Авто · AirPlay 2'};
 let state, selected='', online=false, pending=false, revision=0, polling=false, errorTimer, queued=null;
 let edited=false, saving=false, previousList, dialogKey;
 const time = t=>t?new Date(t*1000).toLocaleTimeString('ru-RU'):'—';
@@ -76,7 +76,7 @@ el('manualAddress').onsubmit=e=>{
 };
 function select(key){
   resetSliders();
-  if(key!==selected)speechRevision++;
+  if(key!==selected){speechRevision++;el('trialConsent').checked=false;}
   selected=key;
   edited=false;
   sessionStorage.setItem('room',selected);
@@ -330,7 +330,7 @@ function prepareBox(s){
     el('rememberOptions').querySelector('small').textContent='Приставка сохранит зашифрованный ключ обновления. Пароль Сбер ID не сохраняется.';
     el('restoreOptions').querySelector('p').textContent='Можно повторить вход с приставки. Для смены аккаунта удалите сохранённый вход.';
     put('saveLogin','Запомнить вход на SberBox');
-    put('keyNote','После перезапуска приставка подключит пульт автоматически. «Отключить» действует до перезапуска, «Забыть» удаляет ключ.');
+    put('keyNote','Если автоподключение включено, приставка восстановит пульт при запуске. «Отключить» действует до перезапуска, «Забыть» удаляет ключ.');
     put('lanSave','Сохранить на SberBox');
     put('lanRestore','Загрузить с SberBox');
     descriptions.pair[1]+=' После проверки связи приставка сохранит ключ пульта для следующих запусков.';
@@ -368,7 +368,7 @@ function render(s){
   put('deckStatus',d?(d.source?d.source+' · '+d.activity:d.remote?.phase==='ready'?'Пульт подключён':d.seen?'В сети · Нет сеанса':d.reachable?'Адрес отвечает · Ожидаю StarOS':'Не видна в сети'):'Нет подключения');
   el('deckStatus').classList.toggle('on',!!d?.seen);
   el('diagram').classList.toggle('playing',!!d?.frames||d?.remote?.playing===true);
-  put('live',active?nameOf(active):'');
+  put('live',s.boxPlaying?'Выход SberBox':active?nameOf(active):'');
   put('status',s.status);
   const rate=active?.streamBitrate;
   const frameMs=s.airFrameMs?.[rate]??(rate===128?10:20);
@@ -394,6 +394,12 @@ function render(s){
   put('autoNote',inputs?'«Авто» сохраняет выбор для '+nameOf(d)+'. AirPlay без кода доступен всем в сети. Музыка может прервать звук ТВ.':'');
   for(const [id,kind] of Object.entries(inputKinds)){
     const box=el(id);
+    if(s.sberbox&&kind==='remote'){
+      box.parentElement.hidden=!s.boxStorage||!d?.remote?.saved||typeof d.autoRemote!=='boolean';
+      box.checked=!!d?.autoRemote;
+      box.disabled=!online||pending||s.busy||!d?.remote?.saved;
+      continue;
+    }
     box.parentElement.hidden=!inputs||kind==='airFull'&&!s.airVolumeSupported;
     box.checked=automatic(kind);
     box.disabled=!online||!inputs||s.active===selected&&s.busy||(!s.signed&&kind!=='remote'&&!box.checked);
@@ -424,7 +430,19 @@ function render(s){
   }
   voiceControls();
   el('pick').disabled=s.busy||!d;
-  if(s.sberbox){el('volume').disabled=true;show('outputQuality',false);}
+  if(s.sberbox){
+    const output=!!s.boxAudio?.output;
+    el('bridgeLevels').querySelector('.level').hidden=!output;
+    show('volume',output);
+    show('outputQuality',false);
+    show('boxControls',output);
+    el('boxPick').disabled=s.busy||!d;
+    document.querySelector('[data-act="boxSpotify"]').hidden=!s.boxAudio?.spotify;
+    document.querySelector('[data-act="boxAir"]').hidden=!s.boxAudio?.air1;
+    put('boxRoute',!output?'Плеер SberBox не запущен. Для управления колонкой откройте «Пульт».':
+      'Звук пойдёт на текущий аудиовыход приставки. '+(d?'Профиль «'+nameOf(d)+'» задаёт только громкость Bridge и эквалайзер.':'Выберите профиль комнаты.'));
+    if(output)put('eqNote','Для файлов и приёмников на выходе SberBox. Настройки сохраняются в выбранной комнате. Пульт и озвучка используют громкость самой колонки.');
+  }
   el('account').disabled=s.busy&&!s.signed;
 }
 async function request(path,data,key=selected,direct=false,signal){
@@ -462,6 +480,16 @@ async function run(action,data,key=selected,tab=null){
   finally{pending=false;}
 }
 function start(action,data){
+  put('warning','Звук ТВ может пропасть до перезапуска колонки. Сначала убавьте громкость.');
+  if(state?.sberbox&&['boxTest','boxFile','boxAir','boxSpotify'].includes(action)){
+    put('warning','Сначала убавьте громкость на приставке и телевизоре.');
+    if(!state.devices[selected])return error('Выберите профиль комнаты.');
+    queued={action,data};
+    put('route',sources[action]+' · системный выход SberBox. Профиль «'+nameOf(state.devices[selected])+'» не переключает звук на колонку.'+
+      (['boxAir','boxSpotify'].includes(action)?' Приёмник доступен в локальной сети до остановки. Используйте только в доверенной сети.':''));
+    put('start','Запустить');
+    return modal('confirm','Вывод через SberBox?');
+  }
   if(!state?.signed)return modal('auth','Вход в Сбер ID');
   if(!selected||!state.devices[selected])return;
   if(state.devices[selected].address===false)return modal('manualAddress','Адрес колонки');
@@ -497,11 +525,12 @@ el('login').onclick=()=>{const url=el('link').value.trim();el('link').value='';i
 for(const [id,action] of Object.entries({saveLogin:'remember',forgetLogin:'forgetLogin',removeLogin:'forgetLogin',retryLogin:'restoreLogin'})){
   el(id).onclick=()=>{close();run(action);};
 }
+el('boxPick').onclick=()=>el('file').click();
 el('pick').onclick=()=>state.signed?el('file').click():modal('auth','Вход в Сбер ID');
 el('file').onchange=()=>{
   const file=el('file').files[0];el('file').value='';
   if(!file?.size||file.size>33554432)return error('Выберите аудиофайл до 32 МБ.');
-  start('file',file);
+  start(state?.sberbox?'boxFile':'file',file);
 };
 let plan={}, planTimer, planRevision=0, asking=false, speechRevision=0;
 const usingPlan=()=>el('provider').value==='chatgpt';
@@ -509,6 +538,7 @@ const automaticSpeech=()=>usingPlan()&&el('autoSpeak').checked;
 function voiceControls(){
   const auto=automaticSpeech(), d=state?.devices[selected];
   const signed=!!plan.active;
+  renderTrial(d);
   show('planSpeech',usingPlan()&&signed);
   show('questionLabel',!usingPlan()||signed);
   show('ask',!usingPlan()||signed);
@@ -520,6 +550,43 @@ function voiceControls(){
     !d?'Выберите колонку.':!d.account?'Выберите колонку из своего Сбер ID.':
     !d.address?'Укажите адрес колонки в настройках комнаты.':
     'Колонка «'+nameOf(d)+'». Ответ получит сервис Сбера. Озвучка может прервать звук ТВ.');
+}
+function renderTrial(d){
+  const t=state?.voiceTrial;
+  show('homeTrial',!!t);
+  if(!t)return;
+  show('trialSetup',!t.running);
+  show('trialStop',t.running);
+  show('trialCode',t.ready);
+  if(!t.ready){show('trialDraft',false);el('trialText').value='';}
+  const room=state.devices[t.room];
+  const missing=!state.signed?'Войдите в Сбер ID.':!plan.active||!usingPlan()?'Выберите «ChatGPT · подписка» и войдите в аккаунт.':
+    !d?.account||!d.address?'Выберите доступную колонку из Сбер ID.':state.busy?'Дождитесь окончания передачи.':'';
+  put('trialState',t.running?[(room?nameOf(room):'Комната недоступна'),t.ready?'Осталось вопросов: '+t.left:'Подключение…',t.seconds+' с',t.message].filter(Boolean).join(' · '):
+    [t.message,missing||'Ответы прозвучат в комнате «'+nameOf(d)+'».'].filter(Boolean).join(' '));
+  el('trialStart').disabled=!!missing||!el('trialConsent').checked||!el('planModel').value;
+}
+el('trialConsent').onchange=()=>renderTrial(state?.devices[selected]);
+el('homeTrial').ontoggle=()=>{
+  if(!el('homeTrial').open){el('trialConsent').checked=false;show('trialDraft',false);el('trialText').value='';}
+};
+for(const action of ['start','stop','code']){
+  const button=el('trial'+action[0].toUpperCase()+action.slice(1));
+  button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const data=await request('/voice-trial',{action,model:el('planModel').value,generation:plan.generation,
+        confirmed:el('trialConsent').checked},selected);
+      if(action==='code'){
+        el('trialText').value=data.scenario;show('trialDraft',true);el('trialText').select();
+      }else{
+        el('trialConsent').checked=false;
+        state.voiceTrial=data;
+        renderTrial(state.devices[selected]);
+      }
+    }catch(e){error(e.message);}
+    finally{button.disabled=false;renderTrial(state?.devices[selected]);}
+  };
 }
 function renderPlan(info){
   const previous=el('planModel').value;
@@ -840,7 +907,10 @@ for(const [id,kind] of Object.entries(inputKinds)){
   el(id).onchange=async e=>{
     const enabled=e.target.checked,key=selected;
     e.target.disabled=true;
-    if(!await run('input',{kind,enabled,confirmed:true},key)&&online)render(state);
+    if(state.sberbox&&kind==='remote'){
+      await run('mix',{autoRemote:enabled},key);
+      if(online)render(state);
+    }else if(!await run('input',{kind,enabled,confirmed:true},key)&&online)render(state);
   };
 }
 update();setInterval(update,1500);

@@ -24,7 +24,7 @@ class Mix:
 
 
 class Room:
-    def __init__(self, label='', volume=100, bands=Mix.bands, airBitrate=64, airLatency='stable'):
+    def __init__(self, label='', volume=100, bands=Mix.bands, airBitrate=64, airLatency='stable', autoRemote=True):
         if not isinstance(label, str) or len(label) > 48:
             raise ValueError('room')
         if type(airBitrate) is not int or airBitrate not in AIRPLAY_FRAME_MS:
@@ -32,13 +32,16 @@ class Room:
         self.air_bitrate = airBitrate
         if not isinstance(airLatency,str) or airLatency not in TIMINGS:
             raise ValueError('airLatency')
+        if type(autoRemote) is not bool:
+            raise ValueError('autoRemote')
+        self.auto_remote = autoRemote
         self.air_latency = airLatency
         self.label = label.strip()
         self.mix = Mix(volume, tuple(bands))
 
     def settings(self):
         return dict(label=self.label, volume=self.mix.volume, bands=self.mix.bands,
-                    airBitrate=self.air_bitrate, airLatency=self.air_latency)
+                    airBitrate=self.air_bitrate, airLatency=self.air_latency, autoRemote=self.auto_remote)
 
 
 def read_rooms(path=PREFERENCES):

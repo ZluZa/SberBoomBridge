@@ -7,6 +7,10 @@ mkdir -p .bridge
 exec 9>.bridge/boot.lock
 flock -n 9 || exit 0
 test -f .bridge/disabled && exit 0
+audio="$PREFIX/var/lib/proot-distro/containers/bridge/rootfs/root/bridge/android/termux-audio"
+if [[ -f "$audio" && -x "$HOME/.bridge/box-player" ]]; then
+    bash "$audio" 9>&- </dev/null >.bridge/audio.log 2>&1 &
+fi
 termux-wake-lock || echo "Wake lock unavailable" >&2
 trap 'termux-wake-unlock || true' EXIT
 delay=5
