@@ -1,4 +1,4 @@
-"""Play only to the current Android system output, never select a speaker here."""
+"""Receive audio on SberBox and route it to one SberCast speaker or Android."""
 import asyncio
 import contextlib
 import errno
@@ -10,6 +10,8 @@ from pathlib import Path
 import tempfile
 
 from android import connect
+from auto_inputs import audible, burst
+from native_login import WindowError
 from receiver import LOCAL, child, pcm_blocks, SpotifyKeyError
 from sound import MusicFile, Equalizer
 from tv_audio import notes
@@ -104,31 +106,75 @@ async def airplay(latency):
             yield proc.stdout
 
 
-async def run(bridge, action, room, data):
+async def output(bridge, key, blocks, cast):
+    """The selected sink is exclusive. Never redirect a failed cast to Android."""
+    if cast:
+        speaker = bridge.speakers.get(key)
+        if not bridge.backend or key not in bridge.account or not speaker:
+            raise WindowError('Для передачи на колонку нужен вход в её Сбер ID.')
+        bridge.status = 'Подключаю SberBoom по сети…'
+        await bridge.play_airplay(speaker, blocks)
+        return
+
     def update(n):
         bridge.frames = n
         bridge.status = 'Передача на аудиовыход SberBox.'
+    await play(blocks, update)
+    bridge.status = 'Передача на выход SberBox завершена.'
+
+
+def failure(error, cast):
+    if isinstance(error, SpotifyKeyError):
+        return str(error)
+    if cast:
+        from bridge import explain
+        if (getattr(error, 'diagnostic_code', '') or '').startswith('clock_'):
+            return 'Не удалось синхронизировать часы SberBoom. Проверьте сеть и повторите.'
+        return 'Передача на SberBoom остановлена. ' + explain(error)
+    return 'Не удалось передать звук. Проверьте формат файла, приёмник и плеер Termux.'
+
+
+async def streams(reader, cast):
+    while True:
+        async with contextlib.aclosing(pcm_blocks(reader, 1)) as blocks:
+            if cast:
+                # AirPlay may keep sending silence indefinitely while paused.
+                # Wait for actual samples before taking over a speaker.
+                async for first in blocks:
+                    if audible(first):
+                        async with contextlib.aclosing(burst(first, blocks)) as active:
+                            yield active
+                        break
+            else:
+                first = await anext(blocks)
+                async def stream():
+                    yield first
+                    async for block in blocks:
+                        yield block
+                async with contextlib.aclosing(stream()) as active:
+                    yield active
+
+
+async def run(bridge, action, key, data, cast):
+    room = bridge.room(key)
     try:
         if action in ('boxAir','boxSpotify'):
             air = action == 'boxAir'
-            receiver = airplay(room.air_latency) if air else connect.connect()
-            async with receiver as reader:
+            receiver = airplay('stable' if cast else room.air_latency) if air else connect.connect()
+            async with receiver as reader, contextlib.aclosing(streams(reader, cast)) as incoming:
+                source = 'AirPlay' if air else 'Spotify'
                 while True:
-                    source = 'AirPlay' if air else 'Spotify'
                     bridge.status = f'В {source} выберите SberBox Bridge.'
                     bridge.frames = 0
-                    async with contextlib.aclosing(pcm_blocks(reader, 1)) as blocks:
-                        await play(Equalizer(room).stream(blocks), update)
+                    blocks = await anext(incoming)
+                    await output(bridge, key, Equalizer(room).stream(blocks), cast)
         elif action == 'boxTest':
-            await play(Equalizer(room).stream(notes()), update)
+            await output(bridge, key, Equalizer(room).stream(notes()), cast)
         elif action == 'boxFile':
             async with PCMFile(io.BytesIO(data), room) as frames:
-                await play(frames, update)
-        bridge.status = 'Передача на выход SberBox завершена.'
-    except SpotifyKeyError as exc:
-        bridge.status = str(exc)
-    except Exception:
-        bridge.status = 'Не удалось передать звук. Проверьте формат файла, приёмник и плеер Termux.'
+                await output(bridge, key, frames, cast)
+    except Exception as error:
+        bridge.status = failure(error, cast)
 
 
 class AutoAir:
@@ -137,14 +183,18 @@ class AutoAir:
         self.bridge, self.path = bridge, path
         self.key = self.note = ''
         self.task = None
+        self.cast = False
 
     def start(self):
         try:
-            self.key = self.path.read_text().strip()
+            value = self.path.read_text().strip()
+            self.key = value.removeprefix('speaker:')
+            self.cast = value.startswith('speaker:')
         except OSError:
             return
         if not re.fullmatch('[a-f0-9]{16}', self.key):
             self.key = ''
+            self.cast = False
             return
         self.task = asyncio.create_task(self.listen())
 
@@ -154,11 +204,12 @@ class AutoAir:
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
         self.key = self.note = ''
+        self.cast = False
 
-    async def configure(self, key, enable):
+    async def configure(self, key, enable, cast=False):
         if enable:
             tmp = self.path.with_suffix('.tmp')
-            tmp.write_text(key)
+            tmp.write_text(('speaker:' if cast else '') + key)
             tmp.replace(self.path)
         else:
             self.path.unlink(missing_ok=True)
@@ -172,40 +223,37 @@ class AutoAir:
             try:
                 self.note = 'Запускаю приёмник…'
                 caps = support()
-                if not caps['output'] or not caps['air1']:
+                if (not self.cast and not caps['output']) or not caps['air1']:
                     raise RuntimeError()
-                async with airplay(b.room(self.key).air_latency) as reader:
+                room = b.room(self.key)
+                async with airplay('stable' if self.cast else room.air_latency) as reader, \
+                        contextlib.aclosing(streams(reader, self.cast)) as incoming:
                     while True:
                         self.note = 'Готов · SberBox Bridge'
-                        async with contextlib.aclosing(pcm_blocks(reader, 1)) as blocks:
-                            first = await anext(blocks)
-                            if b.lock.locked() or (b.task and not b.task.done()):
-                                self.note = 'Сейчас занят другой источник'
-                                async for _ in blocks:
-                                    pass
-                                continue
-                            async def stream():
-                                yield first
-                                async for block in blocks:
-                                    yield block
-                            b.active, b.action, b.frames = self.key, 'boxAir', 0
-                            self.note = 'Приём AirPlay'
-                            def update(n):
-                                b.frames = n
-                                b.status = 'AirPlay · системный выход SberBox'
-                            job = b.task = asyncio.create_task(play(
-                                Equalizer(b.room(self.key)).stream(stream()), update))
-                            try:
-                                await job
-                                b.status = 'Передача AirPlay завершена.'
-                            except asyncio.CancelledError:
-                                if asyncio.current_task().cancelling():
-                                    if b.task is job:
-                                        b.status = 'Автоприём AirPlay выключен.'
-                                        b.frames = 0
-                                        b.active = b.action = ''
-                                    raise
-                                break
+                        blocks = await anext(incoming)
+                        if b.lock.locked() or (b.task and not b.task.done()):
+                            self.note = 'Сейчас занят другой источник'
+                            async for _ in blocks:
+                                pass
+                            continue
+                        b.active, b.action, b.frames = self.key, 'castAir' if self.cast else 'boxAir', 0
+                        self.note = 'Приём AirPlay'
+                        job = b.task = asyncio.create_task(output(
+                            b, self.key, Equalizer(room).stream(blocks), self.cast))
+                        try:
+                            await job
+                            b.status = 'Передача AirPlay завершена.'
+                        except asyncio.CancelledError:
+                            if asyncio.current_task().cancelling():
+                                if b.task is job:
+                                    b.status = 'Автоприём AirPlay выключен.'
+                                    b.frames = 0
+                                    b.active = b.action = ''
+                                raise
+                            break
+                        except Exception as error:
+                            b.status = failure(error, self.cast)
+                            raise
             except Exception:
                 self.note = 'Нет связи. Повтор через 15 секунд.'
                 await asyncio.sleep(15)

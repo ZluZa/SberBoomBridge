@@ -43,7 +43,8 @@ LIMIT = 32 * 1024 * 1024
 DIRECT_AUDIO = {'test', 'file', 'air1', 'air2', 'spotify', 'speak'}
 SOURCES = {'air1':'AirPlay 1', 'air2':'AirPlay 2', 'file':'Файл', 'spotify':'Spotify Connect',
            'test':'Сигнал', 'speak':'Озвучка', 'hybrid1':'AirPlay 1 · ТВ', 'hybrid2':'AirPlay 2 · ТВ',
-           'tvtest':'Тест ТВ'}
+           'tvtest':'Тест ТВ', 'castAir':'AirPlay 1', 'castSpotify':'Spotify Connect',
+           'castFile':'Файл', 'castTest':'Сигнал'}
 TV_ACTIONS = {'tvprobe', 'tvtest', 'hybrid1', 'hybrid2'}
 TV_ADDRESS = LOCAL / 'tv-address'
 
@@ -315,6 +316,11 @@ class Bridge:
         if device is None:
             raise LookupError()
         options = {}
+        if self.action.startswith('cast'):
+            from cast_quality import StartupClock, TIMINGS
+            from sberbox_clock import speaker_endpoint
+            options['clock'] = StartupClock(endpoint_factory=speaker_endpoint(speaker.ip),
+                probe_interval=TIMINGS[latency].probe_ms / 1000)
         remote = self.remotes.items.get(self.key(speaker))
         if remote and remote.running:
             if not remote.ready or remote.client.host != speaker.ip:
@@ -541,7 +547,9 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                       speechSession=bridge.speech_session)
         if sberbox:
             result.update(boxPlaying=bool(result['active'] and bridge.action.startswith('box')),
-                          boxAudio=dict(box_audio.support(), auto=auto_air.key, note=auto_air.note),
+                          boxAudio=dict(box_audio.support(), auto=auto_air.key, note=auto_air.note,
+                                        autoCast=auto_air.cast, cast=True,
+                                        casting=bool(result['active'] and bridge.action.startswith('cast'))),
                           voiceTrial=voice.status(),
                           boxStorage=bool(bridge.vault), tvConfigured=False,
                           airVolumeSupported=False, spotify=False)
@@ -687,6 +695,10 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
 
     async def action(request):
         which = request.match_info['name']
+        destination = request.headers.get('X-Output', 'box')
+        cast = destination == 'speaker'
+        if sberbox and which.startswith('box') and destination not in ('box','speaker'):
+            raise web.HTTPBadRequest(text='Выберите выход звука.')
         if bridge.lock.locked():
             raise web.HTTPConflict()
         async with bridge.lock:
@@ -742,13 +754,15 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                         raise web.HTTPPreconditionRequired(text='Подтвердите автоприём AirPlay.')
                     if enable:
                         caps = box_audio.support()
-                        if key not in bridge.speakers or not caps['output'] or not caps['air1']:
+                        if cast and (not bridge.backend or key not in bridge.account):
+                            raise web.HTTPBadRequest(text='Войдите в Сбер ID и выберите свою колонку.')
+                        if key not in bridge.speakers or (not cast and not caps['output']) or not caps['air1']:
                             raise web.HTTPBadRequest(text='Профиль или приёмник недоступен.')
                         if bridge.task and not bridge.task.done():
                             raise web.HTTPConflict()
                     elif key != auto_air.key:
                         raise web.HTTPConflict()
-                    await auto_air.configure(key, enable)
+                    await auto_air.configure(key, enable, cast)
                 elif bridge.task and not bridge.task.done():
                     raise web.HTTPConflict()
                 elif sberbox and which in ('boxAir','boxSpotify','boxFile','boxTest'):
@@ -757,20 +771,23 @@ def application(bridge, restart_event=None, *, sberbox=False, host=HOST, https_h
                     caps = box_audio.support()
                     if which=='boxAir' and auto_air.key:
                         raise web.HTTPConflict()
-                    if (not caps['output'] or (which=='boxAir' and not caps['air1'])
+                    if ((not cast and not caps['output']) or (which=='boxAir' and not caps['air1'])
                             or (which=='boxSpotify' and not caps['spotify'])):
                         raise web.HTTPBadRequest(text='Плеер или приёмник SberBox недоступен.')
                     key = request.headers.get('X-Speaker')
                     if key not in bridge.speakers:
                         raise web.HTTPBadRequest(text='Выберите профиль комнаты.')
+                    if cast and (not bridge.backend or key not in bridge.account):
+                        raise web.HTTPBadRequest(text='Войдите в Сбер ID и выберите свою колонку.')
                     data = None
                     if which == 'boxFile':
                         if not 0 < (request.content_length or 0) <= LIMIT:
                             raise web.HTTPBadRequest(text='Выберите аудиофайл до 32 МБ.')
                         data = await request.read()
-                    bridge.active, bridge.action, bridge.frames = key, which, 0
-                    bridge.status = 'Запускаю аудиовыход SberBox…'
-                    bridge.task = asyncio.create_task(box_audio.run(bridge, which, bridge.room(key), data))
+                    bridge.active, bridge.frames = key, 0
+                    bridge.action = which.replace('box','cast') if cast else which
+                    bridge.status = 'Запускаю передачу на SberBoom…' if cast else 'Запускаю аудиовыход SberBox…'
+                    bridge.task = asyncio.create_task(box_audio.run(bridge, which, key, data, cast))
                 elif which == 'remember' and bridge.backend:
                     await bridge.login_store.save()
                 elif which == 'forgetLogin':

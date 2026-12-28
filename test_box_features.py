@@ -1,5 +1,7 @@
 """Isolated Android routes, fake speech and PCM. Never opens a real receiver."""
 import asyncio
+import contextlib
+import socket
 import base64
 import hashlib
 import io
@@ -70,6 +72,87 @@ class BoxFeatures(unittest.IsolatedAsyncioTestCase):
             await self.b.task
             send.assert_awaited_once()
 
+    async def test_cast_requires_account_and_bound_output(self):
+        h={**self.headers,'X-Direct-Audio':'once','X-Output':'speaker'}
+        with patch('android.box_audio.support',return_value={'output':False,'air1':True,'spotify':True}), \
+                patch('android.box_audio.run',new_callable=AsyncMock) as send:
+            for a in ('boxTest','boxAir','boxSpotify','boxFile'):
+                self.assertEqual((await self.client.post('/do/'+a,headers=h,data=b'abc')).status,400)
+            self.b.backend=AsyncMock()
+            self.b.account[self.key]=ROOMS[0]
+            self.assertEqual((await self.client.post('/do/boxAir',headers={**h,'X-Output':'bad'})).status,400)
+            for a in ('boxTest','boxAir','boxSpotify','boxFile'):
+                res=await self.client.post('/do/'+a,headers=h,data=b'abc')
+                self.assertEqual(res.status,200)
+                state=await res.json()
+                self.assertTrue(state['boxAudio']['casting'])
+                self.assertFalse(state['boxPlaying'])
+                await self.b.task
+                send.assert_awaited_with(self.b,a,self.key,b'abc' if a=='boxFile' else None,True)
+
+    async def test_cast_sink_both_receivers(self):
+        from android import box_audio
+        self.b.backend=AsyncMock()
+        self.b.account[self.key]=ROOMS[0]
+        self.b.speakers[self.key]=ROOMS[0]
+        for action in ('boxAir','boxSpotify'):
+            received=[]
+            async def sink(speaker,blocks):
+                self.assertEqual(speaker,ROOMS[0])
+                async for block in blocks:
+                    received.append(block)
+            reader=asyncio.StreamReader()
+            reader.feed_data(bytes(3528*5)+b'\x11\x01'*(1764*6)+bytes(3528*110))
+            @contextlib.asynccontextmanager
+            async def receiver(*args):
+                yield reader
+            self.b.play_airplay=AsyncMock(side_effect=sink)
+            with patch.object(box_audio,'airplay',receiver), patch.object(box_audio.connect,'connect',receiver), \
+                    patch.object(box_audio,'play') as local:
+                job=asyncio.create_task(box_audio.run(self.b,action,self.key,None,True))
+                try:
+                    async with asyncio.timeout(6):
+                        while len(received)<100 and not job.done():
+                            await asyncio.sleep(.01)
+                    self.assertGreaterEqual(len(received),100)
+                    self.assertTrue(box_audio.audible(received[0]))
+                    self.b.play_airplay.assert_awaited_once()
+                    local.assert_not_called()
+                finally:
+                    job.cancel()
+                    await asyncio.gather(job,return_exceptions=True)
+
+    async def test_no_hdmi_fallback(self):
+        from android import box_audio
+        self.b.backend=AsyncMock()
+        self.b.account[self.key]=ROOMS[0]
+        self.b.speakers[self.key]=ROOMS[0]
+        self.b.play_airplay=AsyncMock(side_effect=RuntimeError('confidential'))
+        with patch.object(box_audio,'play') as local:
+            await box_audio.run(self.b,'boxTest',self.key,None,True)
+            local.assert_not_called()
+        self.b.play_airplay.assert_awaited_once()
+        self.assertIn('SberBoom',self.b.status)
+        self.assertNotIn('confidential',self.b.status)
+
+    async def test_connected_clock(self):
+        from sberbox_clock import speaker_endpoint
+        from unittest.mock import MagicMock
+        route=MagicMock()
+        route.__enter__.return_value.getsockname.return_value=('192.168.3.8',43210)
+        udp=MagicMock()
+        peer='192.168.3.40'
+        with patch('sberbox_clock.socket.socket',side_effect=[route,udp]), \
+                patch.object(asyncio.get_running_loop(),'create_datagram_endpoint',side_effect=OSError):
+            with self.assertRaises(OSError):
+                await speaker_endpoint(peer)(None)
+        udp.setsockopt.assert_called_once_with(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        udp.bind.assert_called_once_with(('192.168.3.8',10001))
+        udp.connect.assert_called_once_with((peer,10001))
+        udp.close.assert_called_once()
+        with self.assertRaises(ValueError):
+            speaker_endpoint('127.0.0.1')
+
     async def test_pcm(self):
         stream = io.BytesIO()
         with wave.open(stream, 'wb') as wav:
@@ -103,6 +186,13 @@ class BoxFeatures(unittest.IsolatedAsyncioTestCase):
             await auto.task
             self.assertEqual(auto.key,self.key)
             self.assertEqual(listen.await_count, 2)
+            self.assertFalse(auto.cast)
+            await auto.configure(self.key,True,True)
+            await auto.close()
+            auto.start()
+            await auto.task
+            self.assertTrue(auto.cast)
+            self.assertEqual(auto.key,self.key)
             await auto.configure(self.key,False)
             self.assertFalse(path.exists())
             self.assertIsNone(auto.task)

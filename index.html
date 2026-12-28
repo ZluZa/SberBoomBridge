@@ -25,7 +25,11 @@
 <div class="hint"><i data-icon="wifi"></i><span>Видимость в локальной сети и подключения через Bridge. Звук телевизора здесь не отображается.</span></div>
 </section>
 <section id="sources" class="page">
-<div id="boxNote" hidden><h2>Звук на SberBox</h2>
+<div id="boxNote" hidden><h2>Куда играет музыка</h2>
+<label>Выход звука<select id="boxOutput">
+<option value="speaker">SberBoom по Wi-Fi</option>
+<option value="box">Системный выход SberBox</option>
+</select></label>
 <p id="boxRoute">Загрузка аудиовыхода…</p>
 <div id="boxControls" hidden>
 <div class="inputRow" id="boxAirRow" hidden>
@@ -36,7 +40,7 @@
 <button class="service" id="boxPick"><i data-icon="file"></i><span>Аудиофайл<small>MP3, WAV, FLAC, Ogg до 32 МБ</small></span></button>
 <div class="row"><button data-act="boxTest">Две тихие ноты</button><a href="#sound">Эквалайзер</a></div>
 </div>
-<small class="note">AirPlay 2 и прямая передача музыки на SberBoom недоступны на этой прошивке. Пульт и озвучка работают отдельно.</small></div>
+<small class="note">Приёмник называется SberBox Bridge. Для смены выхода остановите передачу и выключите «Авто». AirPlay 2 недоступен.</small></div>
 <div id="musicSources">
 <div class="row split"><h2>Источники звука</h2><i data-icon="shield" title="Используйте только в доверенной сети"></i></div>
 <div id="autoNote" class="hint" hidden></div>

@@ -352,7 +352,8 @@ function render(s){
   if(!s.devices[selected]){
     if(selected)speechRevision++;
     const remembered=sessionStorage.getItem('room');
-    selected=s.active||(s.devices[remembered]?remembered:entries[0]?.[0])||'';
+    const preferred=s.sberbox?(s.boxAudio?.auto||entries.find(([,x])=>x.remote?.saved&&x.account)?.[0]):'';
+    selected=s.active||(s.devices[remembered]?remembered:preferred||entries[0]?.[0])||'';
   }
   const d=s.devices[selected], active=s.devices[s.active];
   el('session').classList.toggle('busy',s.busy);
@@ -431,33 +432,48 @@ function render(s){
   voiceControls();
   el('pick').disabled=s.busy||!d;
   if(s.sberbox){
-    const output=!!s.boxAudio?.output;
+    const chooser=el('boxOutput');
+    const air=s.boxAudio?.auto, profile=s.devices[air];
+    if(s.boxPlaying||s.boxAudio?.casting)chooser.value=s.boxPlaying?'box':'speaker';
+    else if(air)chooser.value=s.boxAudio.autoCast?'speaker':'box';
+    chooser.disabled=pending||s.busy||!!air;
+    const cast=chooser.value==='speaker';
+    const output=cast?!!s.boxAudio?.cast:!!s.boxAudio?.output;
+    const available=output&&!!d&&(!cast||s.signed&&d.account);
+    for(const action of ['boxTest','boxSpotify']){
+      document.querySelector('[data-act="'+action+'"]').disabled=s.busy||!available;
+    }
     el('bridgeLevels').querySelector('.level').hidden=!output;
     show('volume',output);
     show('outputQuality',!!(d && output && s.boxAudio?.air1));
-    show('outputRates',false);
-    show('outputNote',false);
-    put('airFormat','AirPlay 1 · PCM · 44,1 кГц');
-    if(d){
+    show('outputRates',cast);
+    show('outputNote',cast);
+    put('airFormat',cast?'SberCast · Opus · 48 кГц':'AirPlay 1 · PCM · 44,1 кГц');
+    document.querySelector('#outputQuality h2').textContent=cast?'Передача на колонку':'Вывод AirPlay';
+    if(d&&!cast){
       const offset={stable:'Без коррекции',fast:'На 100 мс раньше',minimum:'На 250 мс раньше'};
       put('latencyNote',offset[d.airLatency]+'. Применится при следующем запуске приёмника. Если включено «Авто», выключите и включите его снова. При обрывах вернитесь к стабильному режиму.');
     }
-    el('boxPick').disabled=s.busy||!d;
+    el('boxPick').disabled=s.busy||!available;
     document.querySelector('[data-act="boxSpotify"]').hidden=!s.boxAudio?.spotify;
-    const air=s.boxAudio?.auto, profile=s.devices[air];
     show('boxAirRow',s.boxAudio?.air1||air);
     show('boxControls',output||air);
     const airButton=document.querySelector('[data-act="boxAir"]');
-    airButton.disabled=!!air||!output||s.busy||!d;
+    airButton.disabled=!!air||!available||s.busy;
     airButton.classList.toggle('waiting',!!air);
     const sw=el('boxAuto');
     sw.checked=!!air;
-    sw.disabled=pending||(!air&&(!output||s.busy||!d));
+    sw.disabled=pending||(!air&&(!available||s.busy));
     put('boxAirInfo',air?[s.boxAudio.note,profile?nameOf(profile):'Сохранённый профиль'].filter(Boolean).join(' · '):'Имя приёмника · SberBox Bridge');
     if(s.boxPlaying)put('counter',(s.frames/50).toFixed(1)+' с · '+s.frames+' кадров');
-    put('boxRoute',!output?'Плеер SberBox не запущен. Для управления колонкой откройте «Пульт».':
+    const target=s.boxAudio?.casting?active:d;
+    put('boxRoute',cast?(!s.signed?'Войдите в Сбер ID для передачи на колонку.':
+      !target?.account?'Выберите колонку из Сбер ID.':
+      'SberBox Bridge → '+nameOf(target)+' · по сети, без HDMI и Bluetooth. Звук ТВ на колонке может прерваться.'):
+      !output?'Плеер SberBox не запущен. Для управления колонкой откройте «Пульт».':
       'Звук пойдёт на текущий аудиовыход приставки. '+(d?'Профиль «'+nameOf(d)+'» задаёт громкость Bridge, эквалайзер и задержку AirPlay.':'Выберите профиль комнаты.'));
-    if(output)put('eqNote','Для файлов и приёмников на выходе SberBox. Настройки сохраняются в выбранной комнате. Пульт и озвучка используют громкость самой колонки.');
+    if(cast)put('eqNote','Громкость Bridge и эквалайзер применяются перед отправкой на SberBoom. Громкость самой колонки регулируется с пульта.');
+    else if(output)put('eqNote','Для файлов и приёмников на выходе SberBox. Настройки сохраняются в выбранной комнате. Пульт и озвучка используют громкость самой колонки.');
   }
   el('account').disabled=s.busy&&!s.signed;
 }
@@ -466,6 +482,7 @@ async function request(path,data,key=selected,direct=false,signal){
   if((path==='/do/native'||path==='/do/login')&&el('rememberLogin').checked)
     headers['X-Remember']='yes';
   if(direct) headers['X-Direct-Audio']='once';
+  if(path.startsWith('/do/box'))headers['X-Output']=el('boxOutput').value;
   if(data && !(data instanceof Blob) && typeof data!=='string'){
     headers['Content-Type']='application/json';
     data=JSON.stringify(data);
@@ -497,23 +514,24 @@ async function run(action,data,key=selected,tab=null){
 }
 function start(action,data){
   put('warning','Звук ТВ может пропасть до перезапуска колонки. Сначала убавьте громкость.');
+  const cast=el('boxOutput').value==='speaker';
   if(action==='boxAuto'){
     const d=state.devices[selected];
     if(!d)return;
-    put('route','AirPlay 1 · профиль «'+nameOf(d)+'». Приёмник будет доступен без пароля всем в домашней сети, в том числе после перезапуска.');
-    put('warning','Звук пойдёт на текущий аудиовыход SberBox. Включайте только в доверенной сети.');
-    queued={action,data};
+    put('route',(cast?'AirPlay 1 → колонка «':'AirPlay 1 · профиль «')+nameOf(d)+'». Приёмник будет доступен без пароля всем в домашней сети, в том числе после перезапуска.');
+    put('warning',cast?'Музыка пойдёт прямо на колонку и может прервать звук ТВ. Включайте только в доверенной сети.':'Звук пойдёт на текущий аудиовыход SberBox. Включайте только в доверенной сети.');
+    queued={action,data,output:el('boxOutput').value};
     put('start','Включить автоприём');
     return modal('confirm','Принимать AirPlay автоматически?');
   }
   if(state?.sberbox&&['boxTest','boxFile','boxAir','boxSpotify'].includes(action)){
-    put('warning','Сначала убавьте громкость на приставке и телевизоре.');
+    put('warning',cast?'Сначала убавьте громкость на колонке. Передача может прервать звук ТВ.':'Сначала убавьте громкость на приставке и телевизоре.');
     if(!state.devices[selected])return error('Выберите профиль комнаты.');
-    queued={action,data};
-    put('route',sources[action]+' · системный выход SberBox. Профиль «'+nameOf(state.devices[selected])+'» не переключает звук на колонку.'+
+    queued={action,data,output:el('boxOutput').value};
+    put('route',sources[action]+(cast?' → '+nameOf(state.devices[selected])+' по Wi-Fi.':' · системный выход SberBox. Профиль «'+nameOf(state.devices[selected])+'» не переключает звук на колонку.')+
       (['boxAir','boxSpotify'].includes(action)?' Приёмник доступен в локальной сети до остановки. Используйте только в доверенной сети.':''));
     put('start','Запустить');
-    return modal('confirm','Вывод через SberBox?');
+    return modal('confirm',cast?'Передать на SberBoom?':'Вывод через SberBox?');
   }
   if(!state?.signed)return modal('auth','Вход в Сбер ID');
   if(!selected||!state.devices[selected])return;
@@ -527,8 +545,9 @@ function start(action,data){
   modal('confirm','Передать звук?');
 }
 el('start').onclick=()=>{
-  const {action,data}=queued;
+  const {action,data,output}=queued;
   close();
+  if(output&&output!==el('boxOutput').value)return error('Выход изменился. Подтвердите передачу заново.');
   if(selected!==dialogKey||!state.devices[dialogKey])return error('Выберите колонку заново.');
   run(action,data,dialogKey);
 };
@@ -550,6 +569,7 @@ el('login').onclick=()=>{const url=el('link').value.trim();el('link').value='';i
 for(const [id,action] of Object.entries({saveLogin:'remember',forgetLogin:'forgetLogin',removeLogin:'forgetLogin',retryLogin:'restoreLogin'})){
   el(id).onclick=()=>{close();run(action);};
 }
+el('boxOutput').onchange=()=>render(state);
 el('boxAuto').onchange=async e=>{
   const active=state.boxAudio.auto;
   e.target.checked=!!active;
